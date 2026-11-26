@@ -197,7 +197,7 @@ Our main improvements are:
 - We use monthly data instead of only four annual observations.
 - We use separate panels for the two indicators.
 - Both panels cover the same range of 10 percentage points.
-- We use colours that are easier to distinguish (colour-blind friendly).
+- We use colours that are easier to distinguish.
 
 ### Preparing the graph
 
@@ -363,20 +363,41 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
 
 ## 6. Link to Tufte
 
-**Lie factor of the original**
+Tufte's principles help us evaluate the original chart and explain the design choices behind our improved version.
 
-Tufte defines the lie factor as:
+### Lie factor
 
-\[
+The lie factor measures how much a graphic exaggerates or understates an effect compared with the actual data.
+
+$$
 \text{Lie factor} =
-\frac{\text{Size of effect shown in the graphic}}
-{\text{Size of effect in the data}}
-\]
+\frac{\text{Effect shown in the graphic}}
+{\text{Effect in the actual data}}
+$$
 
-- Employment: data +4% (60.1 → 62.5); on the chart the point's height grows 5× → lie factor ≈ 100.
-- Unemployment: data −25% (8.1 → 6.1); on the chart −77% → lie factor ≈ 3.
+The original chart uses truncated y-axes, starting at 59.5% for employment and 5.5% for unemployment. This makes relatively small changes appear much larger.
 
-*To do: data-ink ratio; tension between accessibility and "non-data ink".*
+- **Employment:** The actual rate increases from 60.1% to 62.5% (approximately 4%). In the chart, the height above the axis baseline increases fivefold, resulting in a lie factor of approximately 100.
+- **Unemployment:** The actual rate decreases from 8.1% to 6.1% (approximately 25%). The visual decrease is approximately 77%, resulting in a lie factor of around 3.
+
+Our redesigned chart shows the longer-term development from 2018 to 2025 and uses separate panels with equal ranges of 10 percentage points, providing more context and making the trends easier to interpret.
+
+### Data-ink ratio
+
+Tufte argues that visualizations should maximize the use of ink that communicates information and minimize unnecessary decoration.
+
+Our redesigned chart follows this principle through a minimal theme, limited gridlines, meaningful colours and direct labels for the latest observations. Each visual element serves a purpose.
+
+### Accessibility and non-data ink
+
+There can be a tension between minimizing visual elements and making charts accessible. Some additional elements improve understanding for different audiences:
+
+- Colour-blind-friendly colours help distinguish the indicators.
+- Direct labels make values easier to read.
+- Annotations identify the start of the Meloni government.
+- Alternative text makes the chart accessible to screen-reader users.
+
+**Our aim is not simply to minimize visual elements, but to ensure that each one contributes to clarity, accuracy or accessibility.**
 
 ## Sources
 
