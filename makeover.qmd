@@ -1,7 +1,7 @@
 ---
 title: "Radical makeover: Italy's labour market chart"
 subtitle: "Data Science – Assignment II"
-author: "Team names"
+author: "Tim Brecht, Chiara Damico, Panna Bodnár"
 date: today
 format:
   html:

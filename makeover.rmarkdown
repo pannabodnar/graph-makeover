@@ -1,0 +1,385 @@
+---
+title: "Radical makeover: Italy's labour market chart"
+subtitle: "Data Science – Assignment II"
+author: "Tim Brecht, Chiara Damico, Panna Bodnár"
+date: today
+format:
+  html:
+    toc: true
+    embed-resources: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+
+## 1. The original chart
+
+The original chart is an Instagram post by Fratelli d'Italia (March 2026).
+
+The numbers come from ISTAT; the fact-check by Pagella Politica explains why the design is misleading.
+
+![Original post (Fratelli d'Italia, March 2026)](original.png){fig-alt="Original chart with two lines: employment rate rising from 60.1% in 2022 to 62.5% in 2025 and unemployment rate falling from 8.1% to 6.1%, each drawn on its own narrow y-axis." width=60%}
+
+**What is wrong with it?**
+
+- Two different y-axes, each covering only 3–4 percentage points.
+- Only 2022–2025 is shown, so the earlier trend is invisible.
+- Light blue and pink axis labels on a light grey background are hard to read.
+- No source, no alternative text.
+
+## 2. Data
+
+First, we load the packages we need.
+
+```{r}
+#| label: setup
+
+library(readr)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+```
+
+### Finding the data files
+
+We have two CSV files:
+
+- One contains the employment rate.
+- The other contains the unemployment rate.
+
+```{r}
+#| label: find-files
+
+#| label: find-files
+
+# Specify the full names of the two CSV files
+file_emp <- "Employment rate - monthly data (IT1,150_872_DF_DCCV_TAXOCCUMENS1_1,1.0).csv"
+
+file_unemp <- "Unemployment rate - monthly data (IT1,151_874_DF_DCCV_TAXDISOCCUMENS1_1,1.0).csv"
+```
+
+### Setting the time period
+
+We want to analyse the period from 2018 to 2025.
+
+The vertical line in our graph will indicate when the Meloni government took office.
+
+```{r}
+#| label: dates
+
+start_date <- as.Date("2018-01-01")
+end_date <- as.Date("2025-12-01")
+
+# Date when the Meloni government took office
+gov_start <- as.Date("2022-10-22")
+```
+
+### Loading and cleaning the data
+
+The original ISTAT files contain observations for different genders and age groups.
+
+We only want:
+
+- Total population (SEX == 9)
+- The relevant age group for each indicator.
+
+We create a function to avoid repeating the same cleaning steps twice.
+
+```{r}
+#| label: load-data
+
+read_istat <- function(file, age, indicator_name) {
+
+  data <- read_csv(file, show_col_types = FALSE)
+
+  # Keep only the total population and the selected age group
+  data <- data |>
+    filter(SEX == 9, AGE == age)
+
+  # Keep only the date, value and indicator name
+  data <- data |>
+    transmute(
+      date = as.Date(paste0(TIME_PERIOD, "-01")),
+      value = Observation,
+      indicator = indicator_name
+    )
+
+  return(data)
+}
+
+# Load the employment rate (15-64)
+emp <- read_istat(
+  file_emp,
+  "Y15-64",
+  "Employment rate (15–64)"
+)
+
+# Load the unemployment rate (15-74)
+unemp <- read_istat(
+  file_unemp,
+  "Y15-74",
+  "Unemployment rate (15–74)"
+)
+```
+
+Now we combine the two datasets into one.
+
+We also remove observations outside our chosen time period.
+
+```{r}
+#| label: combine-data
+
+labour <- bind_rows(emp, unemp)
+
+# Keep observations between 2018 and 2025
+labour <- labour |>
+  filter(date >= start_date, date <= end_date)
+
+# Make indicator a factor to control the order in the graph
+labour$indicator <- factor(
+  labour$indicator,
+  levels = c(
+    "Employment rate (15–64)",
+    "Unemployment rate (15–74)"
+  )
+)
+
+# Check that there are no missing values
+stopifnot(!anyNA(labour$value))
+stopifnot(!anyNA(labour$date))
+```
+
+### Checking the annual averages
+
+The original post uses annual averages.
+
+We calculate them from our monthly data to check whether our numbers are consistent with the original chart.
+
+```{r}
+#| label: annual-check
+
+annual_data <- labour |>
+
+  # Extract the year from the date
+  mutate(year = as.integer(format(date, "%Y"))) |>
+
+  # Calculate the average for each indicator and year
+  group_by(indicator, year) |>
+  summarise(
+    mean = round(mean(value), 1),
+    .groups = "drop"
+  )
+
+# Put the years into separate columns
+annual_data <- annual_data |>
+  pivot_wider(
+    names_from = year,
+    values_from = mean
+  )
+
+# Display the results
+knitr::kable(annual_data)
+```
+
+The original chart reports the following values:
+
+- Employment rate: 60.1 / 61.5 / 62.2 / 62.5
+- Unemployment rate: 8.1 / 7.7 / 6.5 / 6.1
+
+## 3. Improved version (base)
+
+We now create a more informative version of the original chart.
+
+Our main improvements are:
+
+- We show the entire period from 2018 to 2025.
+- We use monthly data instead of only four annual observations.
+- We use separate panels for the two indicators.
+- Both panels cover the same range of 10 percentage points.
+- We use colours that are easier to distinguish (colour-blind friendly).
+
+### Preparing the graph
+
+First, we define the y-axis limits for both panels.
+
+```{r}
+#| label: graph-preparation
+
+# Define the y-axis range for each indicator
+y_limits <- tibble(
+  indicator = factor(
+    c(
+      "Employment rate (15–64)",
+      "Employment rate (15–64)",
+      "Unemployment rate (15–74)",
+      "Unemployment rate (15–74)"
+    ),
+    levels = levels(labour$indicator)
+  ),
+
+  value = c(54, 64, 4, 14),
+
+  date = start_date
+)
+
+# Choose colour-blind-friendly colours
+pal <- c(
+  "Employment rate (15–64)" = "#0072B2",
+  "Unemployment rate (15–74)" = "#D55E00"
+)
+
+# Find the last observation for each indicator
+last_points <- labour |>
+  group_by(indicator) |>
+  slice_max(date, n = 1)
+
+# Prepare the label for the Meloni government
+gov_label <- tibble(
+  indicator = factor(
+    "Employment rate (15–64)",
+    levels = levels(labour$indicator)
+  ),
+  date = gov_start,
+  value = 63.6,
+  label = "Meloni government\n(Oct 2022)"
+)
+```
+
+### Creating the graph
+
+Now we combine all the elements using ggplot2.
+
+```{r}
+#| label: fig-base
+#| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026)."
+#| fig-alt: "Two line charts of Italian labour-market rates, January 2018 to December 2025. Top: the employment rate (age 15-64) was about 58-59% in 2018-2019, fell to about 57% during the 2020 Covid shock, and has risen steadily since 2021 to 62.6% in December 2025. Bottom: the unemployment rate fell from about 11% in 2018 to 5.7% in December 2025, with a temporary drop and rebound in 2020. A dashed line marks October 2022, when the Meloni government took office; both trends were already under way before that date."
+#| fig-width: 9
+#| fig-height: 7
+
+ggplot(labour, aes(x = date, y = value, colour = indicator)) +
+
+  # Set the y-axis limits
+  geom_blank(data = y_limits) +
+
+  # Add a vertical line for the start of the Meloni government
+  geom_vline(
+    xintercept = gov_start,
+    linetype = "dashed",
+    colour = "grey45"
+  ) +
+
+  # Add a label next to the vertical line
+  geom_text(
+    data = gov_label,
+    aes(label = label),
+    colour = "grey30",
+    hjust = 1.05,
+    vjust = 1,
+    size = 3.2,
+    lineheight = 0.9
+  ) +
+
+  # Draw the two lines
+  geom_line(linewidth = 0.9) +
+
+  # Highlight the last observation
+  geom_point(
+    data = last_points,
+    size = 2.2
+  ) +
+
+  # Add the value of the last observation
+  geom_text(
+    data = last_points,
+    aes(label = sprintf("%.1f%%", value)),
+    hjust = -0.25,
+    size = 3.6,
+    fontface = "bold",
+    show.legend = FALSE
+  ) +
+
+  # Put the indicators into separate panels
+  facet_wrap(
+    ~ indicator,
+    ncol = 1,
+    scales = "free_y"
+  ) +
+
+  # Apply our chosen colours
+  scale_colour_manual(
+    values = pal,
+    guide = "none"
+  ) +
+
+  # Format the x-axis
+  scale_x_date(
+    date_breaks = "1 year",
+    date_labels = "%Y",
+    expand = expansion(mult = c(0.01, 0.08))
+  ) +
+
+  # Format the y-axis as percentages
+  scale_y_continuous(
+    labels = function(x) paste0(x, "%"),
+    breaks = scales::breaks_width(2)
+  ) +
+
+  # Add the title and subtitle
+  labs(
+    title = "Italy: employment up, unemployment down – trends that began before October 2022",
+    subtitle = "Monthly, seasonally adjusted. Both panels span 10 percentage points.",
+    x = NULL,
+    y = NULL
+  ) +
+
+  # Apply a clean visual style
+  theme_minimal(base_size = 12) +
+
+  theme(
+    strip.text = element_text(
+      face = "bold",
+      hjust = 0,
+      size = 12
+    ),
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold"),
+    plot.title.position = "plot"
+  )
+```
+
+## 4. Adding and removing complexity
+
+*To do: simpler version (one line / two big numbers), richer version (inactivity rate, EU comparison, tooltips).*
+
+## 5. Grammar of Graphics
+
+| | Original | Our version |
+|---|---|---|
+| Data | Annual averages 2022–2025 | Monthly, seasonally adjusted, 2018–2025 |
+| Aesthetics | x = year, y = rate, colour = indicator | x = month, y = rate, colour = indicator, facet = indicator |
+| Geoms | line + point + text labels | line, point + label at last value, vline |
+| Scales | Two y-axes (59.5–63.5 % and 5.5–8.5 %) | Two panels, each spanning 10 pp; Okabe-Ito palette |
+
+## 6. Link to Tufte
+
+**Lie factor of the original**
+
+Tufte defines the lie factor as:
+
+\[
+\text{Lie factor} =
+\frac{\text{Size of effect shown in the graphic}}
+{\text{Size of effect in the data}}
+\]
+
+- Employment: data +4% (60.1 → 62.5); on the chart the point's height grows 5× → lie factor ≈ 100.
+- Unemployment: data −25% (8.1 → 6.1); on the chart −77% → lie factor ≈ 3.
+
+*To do: data-ink ratio; tension between accessibility and "non-data ink".*
+
+## Sources
+
+- ISTAT, IstatData: dataflows 150_872 (employment rate) and 151_874 (unemployment rate), https://esploradati.istat.it
+- Pagella Politica, https://pagellapolitica.it/articoli/governo-risultati-economia-fratelli-ditalia
+
