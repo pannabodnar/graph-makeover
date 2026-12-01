@@ -1,0 +1,939 @@
+---
+title: "Italy's Labour Market Dashboard"
+subtitle: "Employment and unemployment in Italy compared with the EU-27"
+lang: en
+format:
+  dashboard:
+    theme: flatly
+    orientation: rows
+    scrolling: true
+    include-in-header:
+      text: |
+        <style>
+          body { font-size: 16px; color: #1a1a1a; }
+
+          /* Navigation bar in the course blue (white text, contrast 5.9:1) */
+          .navbar { background-color: #336699 !important; }
+          .navbar .navbar-brand, .navbar .nav-link { color: #ffffff !important; }
+
+          /* Cards */
+          .card { border-radius: 8px; }
+          .card-header { font-weight: 700; font-size: 1.05rem; background: #ffffff;
+                         border-bottom: 3px solid #336699; }
+
+          /* Key numbers */
+          .kpi-row { display: flex; flex-wrap: wrap; gap: 1rem; }
+          .kpi { flex: 1 1 210px; padding: 0.6rem 1rem; background: #f4f7fa;
+                 border-left: 8px solid #555555; }
+          .kpi-italy { border-left-color: #336699; }
+          .kpi-eu { border-left-color: #B35900; }
+          .kpi-label { font-size: 0.95rem; color: #333333; }
+          .kpi-value { font-size: 2.3rem; font-weight: 700; line-height: 1.15; }
+          .kpi-note { font-size: 0.9rem; color: #333333; }
+
+          /* Inputs and keyboard focus */
+          .shiny-input-container label.control-label { font-weight: 700; }
+          :focus-visible { outline: 3px solid #1a1a1a; outline-offset: 2px; }
+
+          /* Respect the user's motion settings */
+          @media (prefers-reduced-motion: reduce) {
+            * { transition: none !important; animation: none !important; }
+          }
+        </style>
+server: shiny
+---
+
+```{r}
+#| context: setup
+#| include: false
+
+library(shiny)
+library(eurostat)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(sf)
+library(scales)
+
+start_year <- 2018
+end_year <- 2025
+
+# Colour-blind safe pair (blue / dark orange). Colour is never the only signal:
+# we also use line types, point shapes, direct labels and data tables.
+colours <- c("Italy" = "#336699", "EU-27" = "#B35900")
+linetypes <- c("Italy" = "solid", "EU-27" = "dashed")
+shapes <- c("Italy" = 16, "EU-27" = 17)
+
+full_names <- c(
+  employment = "Employment rate (15–64)",
+  unemployment = "Unemployment rate (15–74)"
+)
+short_names <- c(
+  employment = "employment rate",
+  unemployment = "unemployment rate"
+)
+dataset_codes <- c(employment = "lfsi_emp_q", unemployment = "une_rt_q")
+
+# Events that the user can mark on the time series
+markers <- data.frame(
+  id = c("covid", "meloni"),
+  date = as.Date(c("2020-03-11", "2022-10-22")),
+  label = c("COVID-19 pandemic", "Meloni government")
+)
+
+
+# --------------------------------------------------
+# Small helper functions
+# --------------------------------------------------
+
+# One consistent, clean look for all charts (high contrast, big text)
+theme_dashboard <- function() {
+  theme_minimal(base_size = 15) +
+    theme(
+      text = element_text(colour = "grey10"),
+      plot.title = element_text(face = "bold", size = 16, lineheight = 1.1),
+      plot.title.position = "plot",
+      plot.subtitle = element_text(colour = "grey25", size = 13),
+      plot.caption = element_text(colour = "grey25", size = 11, hjust = 0),
+      plot.caption.position = "plot",
+      axis.text = element_text(colour = "grey15"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank(),
+      panel.grid.major.y = element_line(colour = "grey88"),
+      legend.position = "none"
+    )
+}
+
+# Wrap long titles so they stay readable on small screens
+wrap_text <- function(x, width = 70) {
+  paste(strwrap(x, width), collapse = "\n")
+}
+
+# Describe a gap in words, e.g. "6.9 pp below"
+pp_text <- function(x) {
+  if (abs(x) < 0.05) {
+    return("level with")
+  }
+  paste0(sprintf("%.1f", abs(x)), " pp ", if (x > 0) "above" else "below")
+}
+
+# Group the NUTS 2 regions into three macro-areas
+macro_area <- function(code) {
+  prefix <- substr(code, 1, 3)
+  case_when(
+    prefix %in% c("ITC", "ITH") ~ "North",
+    prefix == "ITI" ~ "Centre",
+    TRUE ~ "South and Islands"
+  )
+}
+
+
+# --------------------------------------------------
+# 1. Quarterly employment and unemployment
+# --------------------------------------------------
+
+selected_geographies <- c("IT", "EU27_2020")
+
+employment_raw <- get_eurostat(
+  "lfsi_emp_q",
+  filters = list(
+    freq = "Q",
+    geo = selected_geographies,
+    age = "Y15-64",
+    sex = "T",
+    s_adj = "SA",
+    unit = "PC_POP",
+    indic_em = "EMP_LFS"
+  ),
+  time_format = "date"
+)
+
+unemployment_raw <- get_eurostat(
+  "une_rt_q",
+  filters = list(
+    freq = "Q",
+    geo = selected_geographies,
+    age = "Y15-74",
+    sex = "T",
+    s_adj = "SA",
+    unit = "PC_ACT"
+  ),
+  time_format = "date"
+)
+
+employment_data <- employment_raw |>
+  transmute(
+    date = time,
+    value = values,
+    country = if_else(geo == "IT", "Italy", "EU-27"),
+    indicator_id = "employment"
+  )
+
+unemployment_data <- unemployment_raw |>
+  transmute(
+    date = time,
+    value = values,
+    country = if_else(geo == "IT", "Italy", "EU-27"),
+    indicator_id = "unemployment"
+  )
+
+quarterly_data <- bind_rows(employment_data, unemployment_data) |>
+  filter(
+    date >= as.Date(paste0(start_year, "-01-01")),
+    date <= as.Date(paste0(end_year, "-12-31")),
+    !is.na(value)
+  ) |>
+  mutate(
+    country = factor(country, levels = c("Italy", "EU-27")),
+    year = as.integer(format(date, "%Y")),
+    quarter = ceiling(as.integer(format(date, "%m")) / 3),
+    quarter_label = paste0(year, " Q", quarter)
+  ) |>
+  arrange(indicator_id, country, date)
+
+
+# --------------------------------------------------
+# 2. Regional unemployment
+# --------------------------------------------------
+
+# NUTS 2 boundaries (projection EPSG:3035 = Lambert azimuthal equal-area,
+# the Eurostat standard, so that region sizes are shown fairly)
+italy_regions <- eurostat::get_eurostat_geospatial(
+  output_class = "sf",
+  resolution = "10",
+  nuts_level = "2",
+  year = "2024",
+  crs = "3035",
+  verbose = FALSE
+) |>
+  filter(CNTR_CODE == "IT") |>
+  mutate(
+    macro_area = factor(
+      macro_area(NUTS_ID),
+      levels = c("North", "Centre", "South and Islands")
+    )
+  )
+
+italian_nuts_codes <- unique(italy_regions$NUTS_ID)
+
+regional_raw <- get_eurostat(
+  "lfst_r_lfu3rt",
+  filters = list(
+    freq = "A",
+    geo = italian_nuts_codes,
+    unit = "PC",
+    isced11 = "TOTAL",
+    sex = "T",
+    age = "Y15-74"
+  ),
+  time_format = "date"
+)
+
+regional_data <- regional_raw |>
+  transmute(
+    geo = geo,
+    year = as.integer(format(time, "%Y")),
+    unemployment_rate = values
+  ) |>
+  filter(year >= start_year, year <= end_year)
+
+regional_years <- sort(
+  unique(regional_data$year[!is.na(regional_data$unemployment_rate)])
+)
+```
+
+# Filters {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "indicator",
+  label = "Indicator",
+  choices = c(
+    "Employment rate (15–64)" = "employment",
+    "Unemployment rate (15–74)" = "unemployment"
+  ),
+  selected = "employment"
+)
+
+radioButtons(
+  inputId = "areas",
+  label = "Areas shown",
+  choices = c(
+    "Italy and EU-27" = "both",
+    "Italy only" = "Italy",
+    "EU-27 only" = "EU-27"
+  ),
+  selected = "both"
+)
+
+radioButtons(
+  inputId = "view",
+  label = "View",
+  choices = c(
+    "Level (%)" = "level",
+    "Change since start of period (pp)" = "change"
+  ),
+  selected = "level"
+)
+
+sliderInput(
+  inputId = "period",
+  label = "Time period",
+  min = start_year,
+  max = end_year,
+  value = c(start_year, end_year),
+  step = 1,
+  sep = ""
+)
+
+checkboxGroupInput(
+  inputId = "markers",
+  label = "Mark events on the time series",
+  choices = c(
+    "COVID-19 pandemic (Mar 2020)" = "covid",
+    "Meloni government (Oct 2022)" = "meloni"
+  ),
+  selected = c("covid", "meloni")
+)
+
+selectInput(
+  inputId = "region_year",
+  label = "Year (Regions page)",
+  choices = as.character(regional_years),
+  selected = as.character(max(regional_years))
+)
+
+downloadButton(
+  outputId = "download_data",
+  label = "Download quarterly data (CSV)"
+)
+```
+
+# Trends
+
+## Row
+
+```{r}
+#| title: "Latest observation"
+#| echo: false
+
+uiOutput("kpis")
+```
+
+## Row
+
+```{r}
+#| title: "Quarterly trend"
+#| echo: false
+
+plotOutput("trend_plot", height = "500px")
+```
+
+## Row
+
+```{r}
+#| title: "Gap between Italy and the EU-27"
+#| echo: false
+
+plotOutput("gap_plot", height = "320px")
+```
+
+# Annual averages
+
+## Row
+
+```{r}
+#| title: "Average annual rates (complete years only)"
+#| echo: false
+
+plotOutput("annual_plot", height = "450px")
+```
+
+## Row
+
+```{r}
+#| title: "Annual data"
+#| echo: false
+
+tableOutput("annual_table")
+```
+
+# Regions
+
+## Row
+
+```{r}
+#| title: "Unemployment rate by NUTS 2 region"
+#| echo: false
+
+plotOutput("regional_map", height = "620px")
+```
+
+## Row
+
+```{r}
+#| title: "Ranking of regions, grouped by macro-area"
+#| echo: false
+
+plotOutput("regional_bars", height = "720px")
+```
+
+# Data
+
+## Row
+
+```{r}
+#| title: "Quarterly data (all values behind the charts)"
+#| echo: false
+
+tableOutput("data_table")
+```
+
+# About
+
+## Row
+
+::: {.card}
+**What you can do here**
+
+- **Trends:** compare Italy with the EU-27. Switch between the *level* and the *change since the start of the period*, which puts both areas on the same starting line.
+- **Annual averages:** yearly means, shown only for years with all four quarters.
+- **Regions:** unemployment in the 21 Italian NUTS 2 regions. The map shows the geography, the bar chart gives the exact numbers.
+- **Data:** every number behind the charts, plus a CSV download in the sidebar.
+
+**How to read the charts**
+
+- Each chart title states the main message. It updates when you change the filters.
+- Lines do not start at zero, because we care about changes over time. Bars always start at zero, so their length is proportional to the value.
+- *pp* means percentage points.
+- The map uses the Lambert azimuthal equal-area projection (the Eurostat standard), so that region sizes can be compared fairly.
+
+**Accessibility**
+
+- Colour is never the only signal: areas also differ by line type, point shape and direct labels.
+- Colours are colour-blind safe, and text and marks have strong contrast against the background.
+- Each chart has a text description for screen readers, and all values are available as tables.
+- Nothing depends on hovering: all key numbers are printed on the charts.
+
+**Sources**
+
+- Eurostat, quarterly employment rate (`lfsi_emp_q`) and unemployment rate (`une_rt_q`): seasonally adjusted data, both sexes.
+- Eurostat, regional unemployment (`lfst_r_lfu3rt`), annual, both sexes, ages 15–74.
+- Boundaries: Eurostat GISCO, NUTS 2024. In NUTS 2, Trentino-Alto Adige is split into the autonomous provinces of Bolzano and Trento.
+:::
+
+```{r}
+#| context: server
+#| include: false
+
+
+# --------------------------------------------------
+# 3. Data used by the Trends and Data pages
+# --------------------------------------------------
+
+# Selected indicator and period, for both areas
+period_data <- reactive({
+  quarterly_data |>
+    filter(
+      indicator_id == input$indicator,
+      year >= input$period[1],
+      year <= input$period[2]
+    )
+})
+
+# Which areas are shown
+selected_areas <- reactive({
+  if (input$areas == "both") c("Italy", "EU-27") else input$areas
+})
+
+# Data for the chosen areas, with the change since the start of the period
+trend_data <- reactive({
+  period_data() |>
+    filter(country %in% selected_areas()) |>
+    group_by(country) |>
+    mutate(
+      change = value - first(value),
+      start_quarter = first(quarter_label)
+    ) |>
+    ungroup()
+})
+
+# Last observation of each area
+latest <- reactive({
+  trend_data() |>
+    group_by(country) |>
+    slice_max(date, n = 1, with_ties = FALSE) |>
+    ungroup()
+})
+
+# One row per quarter with Italy, EU-27 and the gap between them
+gap_data <- reactive({
+  period_data() |>
+    select(date, quarter_label, country, value) |>
+    pivot_wider(names_from = country, values_from = value) |>
+    drop_na() |>
+    mutate(gap = Italy - `EU-27`)
+})
+
+
+# --------------------------------------------------
+# 4. Chart titles (the main message) and text for screen readers
+# --------------------------------------------------
+
+headline <- reactive({
+  ind <- short_names[[input$indicator]]
+
+  if (input$view == "level" && input$areas == "both") {
+    w <- gap_data()
+    last <- w[nrow(w), ]
+    paste0(
+      "Italy's ", ind, " is ", pp_text(last$gap),
+      " the EU-27 (", last$quarter_label, ")"
+    )
+  } else if (input$view == "level") {
+    lat <- latest()
+    paste0(
+      lat$country, "'s ", ind, " was ",
+      sprintf("%.1f%%", lat$value), " in ", lat$quarter_label
+    )
+  } else {
+    lat <- latest()
+    parts <- paste0(lat$country, " ", sprintf("%+.1f pp", lat$change))
+    paste0(
+      "Change in the ", ind, " since ", lat$start_quarter[1], ": ",
+      paste(parts, collapse = ", ")
+    )
+  }
+})
+
+gap_message <- reactive({
+  w <- gap_data()
+  first <- w[1, ]
+  last <- w[nrow(w), ]
+  verb <- if (abs(last$gap) < abs(first$gap)) "narrowed" else "widened"
+  paste0(
+    "The gap to the EU-27 ", verb, " from ", sprintf("%+.1f pp", first$gap),
+    " (", first$quarter_label, ") to ", sprintf("%+.1f pp", last$gap),
+    " (", last$quarter_label, ")"
+  )
+})
+
+
+# --------------------------------------------------
+# 5. Key numbers
+# --------------------------------------------------
+
+output$kpis <- renderUI({
+
+  lat <- latest()
+
+  cards <- lapply(seq_len(nrow(lat)), function(i) {
+    css <- if (lat$country[i] == "Italy") "kpi kpi-italy" else "kpi kpi-eu"
+    div(
+      class = css,
+      div(class = "kpi-label", paste0(lat$country[i], " · ", lat$quarter_label[i])),
+      div(class = "kpi-value", sprintf("%.1f%%", lat$value[i])),
+      div(
+        class = "kpi-note",
+        sprintf("%+.1f pp since %s", lat$change[i], lat$start_quarter[i])
+      )
+    )
+  })
+
+  # Add a card with the gap when both areas are shown
+  if (input$areas == "both") {
+    w <- gap_data()
+    first <- w[1, ]
+    last <- w[nrow(w), ]
+    cards[[length(cards) + 1]] <- div(
+      class = "kpi",
+      div(class = "kpi-label", paste0("Gap (Italy minus EU-27) · ", last$quarter_label)),
+      div(class = "kpi-value", sprintf("%+.1f pp", last$gap)),
+      div(
+        class = "kpi-note",
+        sprintf("%+.1f pp in %s", first$gap, first$quarter_label)
+      )
+    )
+  }
+
+  div(
+    class = "kpi-row",
+    role = "group",
+    `aria-label` = "Latest values",
+    cards
+  )
+})
+
+
+# --------------------------------------------------
+# 6. Quarterly trend chart
+# --------------------------------------------------
+
+output$trend_plot <- renderPlot({
+
+  df <- trend_data()
+  lat <- latest()
+  show_level <- input$view == "level"
+
+  # The variable drawn on the y-axis
+  df$y <- if (show_level) df$value else df$change
+  lat$y <- if (show_level) lat$value else lat$change
+
+  # Direct labels at the end of each line
+  lat$label <- if (show_level) {
+    sprintf("%s: %.1f%%", lat$country, lat$y)
+  } else {
+    sprintf("%s: %+.1f pp", lat$country, lat$y)
+  }
+  # The higher label sits above its point, the lower label below it
+  lat$vj <- ifelse(rank(-lat$y, ties.method = "first") == 1, 0, 1)
+
+  # Events to mark (only those inside the chosen period)
+  marks <- markers |>
+    filter(id %in% input$markers, date >= min(df$date), date <= max(df$date))
+
+  subtitle <- if (show_level) {
+    paste0(full_names[[input$indicator]], ", quarterly, seasonally adjusted")
+  } else {
+    paste0(full_names[[input$indicator]], ": percentage points since ", lat$start_quarter[1])
+  }
+
+  ggplot(df, aes(x = date, y = y, colour = country, linetype = country, shape = country)) +
+    geom_vline(
+      data = marks, aes(xintercept = date),
+      colour = "grey45", linetype = "dotted", linewidth = 0.7,
+      inherit.aes = FALSE
+    ) +
+    geom_text(
+      data = marks, aes(x = date, y = Inf, label = label),
+      hjust = 0, vjust = 1.5, nudge_x = 15, size = 4.2, colour = "grey25",
+      inherit.aes = FALSE
+    ) +
+    {if (!show_level) geom_hline(yintercept = 0, colour = "grey30")} +
+    geom_line(linewidth = 1.1) +
+    geom_point(size = 2) +
+    geom_text(
+      data = lat, aes(label = label, vjust = vj),
+      hjust = 0, nudge_x = 25, size = 5, fontface = "bold",
+      show.legend = FALSE
+    ) +
+    scale_colour_manual(values = colours) +
+    scale_linetype_manual(values = linetypes) +
+    scale_shape_manual(values = shapes) +
+    scale_x_date(
+      date_breaks = "1 year",
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.02, 0.22))
+    ) +
+    scale_y_continuous(
+      labels = if (show_level) {
+        label_number(suffix = "%")
+      } else {
+        label_number(suffix = " pp", style_positive = "plus")
+      }
+    ) +
+    coord_cartesian(clip = "off") +
+    labs(
+      title = wrap_text(headline()),
+      subtitle = subtitle,
+      x = NULL,
+      y = NULL,
+      caption = paste0(
+        "Source: Eurostat (", dataset_codes[[input$indicator]], "). ",
+        "The vertical axis does not start at zero."
+      )
+    ) +
+    theme_dashboard()
+
+}, alt = reactive({
+  paste0(
+    headline(), ". Line chart of the ", short_names[[input$indicator]],
+    " for ", paste(selected_areas(), collapse = " and "),
+    " from ", trend_data()$quarter_label[1], " to ", latest()$quarter_label[1], "."
+  )
+}))
+
+
+# --------------------------------------------------
+# 7. Gap chart
+# --------------------------------------------------
+
+output$gap_plot <- renderPlot({
+
+  w <- gap_data()
+  last <- w[nrow(w), ]
+
+  ggplot(w, aes(x = date, y = gap)) +
+    geom_hline(yintercept = 0, colour = "grey30") +
+    # Bars start at zero, so their length is proportional to the gap
+    geom_col(fill = "#336699", width = 70) +
+    geom_text(
+      data = last,
+      aes(label = sprintf("%+.1f pp", gap)),
+      vjust = if (last$gap >= 0) -0.5 else 1.5,
+      size = 5, fontface = "bold"
+    ) +
+    scale_x_date(
+      date_breaks = "1 year",
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.02, 0.04))
+    ) +
+    scale_y_continuous(
+      labels = label_number(suffix = " pp", style_positive = "plus"),
+      expand = expansion(mult = 0.18)
+    ) +
+    labs(
+      title = wrap_text(gap_message()),
+      subtitle = paste0("Italy minus EU-27, ", short_names[[input$indicator]], ", percentage points"),
+      x = NULL,
+      y = NULL,
+      caption = paste0("Source: Eurostat (", dataset_codes[[input$indicator]], ").")
+    ) +
+    theme_dashboard()
+
+}, alt = reactive({
+  paste0(gap_message(), ". Bar chart of the quarterly gap between Italy and the EU-27 in percentage points.")
+}))
+
+
+# --------------------------------------------------
+# 8. Annual averages
+# --------------------------------------------------
+
+annual_data <- reactive({
+
+  df <- trend_data() |>
+    group_by(country, year) |>
+    summarise(
+      quarters_available = n_distinct(quarter_label),
+      annual_average = mean(value),
+      .groups = "drop"
+    ) |>
+    filter(quarters_available == 4)
+
+  validate(need(nrow(df) > 0, "No complete year in this period."))
+
+  df
+})
+
+annual_message <- reactive({
+  df <- annual_data()
+  ind <- short_names[[input$indicator]]
+  last_year <- max(df$year)
+  d <- df |> filter(year == last_year)
+
+  if (nrow(d) == 2) {
+    it <- d$annual_average[d$country == "Italy"]
+    eu <- d$annual_average[d$country == "EU-27"]
+    paste0(
+      "In ", last_year, " Italy's ", ind, " averaged ", sprintf("%.1f%%", it),
+      ", ", pp_text(it - eu), " the EU-27"
+    )
+  } else {
+    paste0(
+      "In ", last_year, " the ", d$country, " ", ind, " averaged ",
+      sprintf("%.1f%%", d$annual_average)
+    )
+  }
+})
+
+output$annual_plot <- renderPlot({
+
+  df <- annual_data()
+  dodge <- position_dodge(width = 0.85)
+
+  ggplot(df, aes(x = factor(year), y = annual_average, fill = country, group = country)) +
+    # Bars start at zero, so their height is proportional to the value
+    geom_col(position = dodge, width = 0.8) +
+    geom_text(
+      aes(label = sprintf("%.1f", annual_average)),
+      position = dodge, vjust = -0.4, size = 4.2
+    ) +
+    scale_fill_manual(values = colours) +
+    scale_y_continuous(
+      labels = label_number(suffix = "%"),
+      expand = expansion(mult = c(0, 0.1))
+    ) +
+    labs(
+      title = wrap_text(annual_message()),
+      subtitle = paste0(full_names[[input$indicator]], ", annual average of four quarters"),
+      x = NULL,
+      y = NULL,
+      fill = NULL,
+      caption = paste0("Source: Eurostat (", dataset_codes[[input$indicator]], ").")
+    ) +
+    theme_dashboard() +
+    theme(legend.position = "top", legend.text = element_text(size = 14))
+
+}, alt = reactive({
+  paste0(
+    annual_message(), ". Bar chart of the annual average ", short_names[[input$indicator]],
+    " for ", paste(selected_areas(), collapse = " and "), ". All values are in the table below."
+  )
+}))
+
+output$annual_table <- renderTable({
+
+  w <- annual_data() |>
+    select(country, year, annual_average) |>
+    pivot_wider(names_from = country, values_from = annual_average) |>
+    arrange(year) |>
+    rename(Year = year)
+
+  if (all(c("Italy", "EU-27") %in% names(w))) {
+    w <- mutate(w, `Gap (pp)` = Italy - `EU-27`)
+  }
+
+  w
+
+}, striped = TRUE, digits = 1)
+
+
+# --------------------------------------------------
+# 9. Regions
+# --------------------------------------------------
+
+regional_for_year <- reactive({
+  italy_regions |>
+    left_join(
+      regional_data |> filter(year == as.integer(input$region_year)),
+      by = c("NUTS_ID" = "geo")
+    )
+})
+
+# Table-like version (no geometry) used by the bar chart and the message
+regional_values <- reactive({
+  regional_for_year() |>
+    sf::st_drop_geometry() |>
+    filter(!is.na(unemployment_rate)) |>
+    transmute(
+      Region = NAME_LATN,
+      rate = unemployment_rate,
+      macro_area = macro_area
+    )
+})
+
+regional_message <- reactive({
+  d <- regional_values()
+  lo <- d[which.min(d$rate), ]
+  hi <- d[which.max(d$rate), ]
+  paste0(
+    "Unemployment in ", input$region_year, " ranges from ",
+    sprintf("%.1f%%", lo$rate), " in ", lo$Region, " to ",
+    sprintf("%.1f%%", hi$rate), " in ", hi$Region
+  )
+})
+
+output$regional_map <- renderPlot({
+
+  ggplot(regional_for_year()) +
+    geom_sf(aes(fill = unemployment_rate), colour = "white", linewidth = 0.4) +
+    # Viridis is colour-blind safe. Darker = higher unemployment.
+    scale_fill_viridis_c(
+      option = "D",
+      direction = -1,
+      na.value = "grey85",
+      labels = label_number(suffix = "%"),
+      name = "Unemployment rate"
+    ) +
+    labs(
+      title = wrap_text(regional_message(), 60),
+      subtitle = "NUTS 2 regions, population aged 15–74. Darker colour = higher unemployment.",
+      caption = wrap_text(
+        "Source: Eurostat (lfst_r_lfu3rt), GISCO boundaries (NUTS 2024). Grey = no data. Equal-area projection (EPSG:3035).",
+        90
+      )
+    ) +
+    theme_void(base_size = 15) +
+    theme(
+      text = element_text(colour = "grey10"),
+      plot.title = element_text(face = "bold", size = 16, lineheight = 1.1),
+      plot.subtitle = element_text(colour = "grey25", size = 12),
+      plot.caption = element_text(colour = "grey25", size = 11, hjust = 0),
+      legend.position = "bottom",
+      legend.title = element_text(size = 13),
+      legend.key.width = unit(2.5, "cm"),
+      legend.key.height = unit(0.4, "cm")
+    )
+
+}, alt = reactive({
+  paste0(
+    regional_message(),
+    ". Map of the Italian NUTS 2 regions, where darker colours mean higher unemployment. ",
+    "The bar chart below lists the value of every region."
+  )
+}))
+
+output$regional_bars <- renderPlot({
+
+  d <- regional_values() |>
+    mutate(Region = reorder(Region, rate))
+
+  ggplot(d, aes(x = rate, y = Region)) +
+    # Bars start at zero, and the value is printed at the end of each bar
+    geom_col(fill = "#336699", width = 0.75) +
+    geom_text(aes(label = sprintf("%.1f%%", rate)), hjust = -0.15, size = 4.2) +
+    facet_grid(
+      macro_area ~ .,
+      scales = "free_y",
+      space = "free_y",
+      labeller = label_wrap_gen(10)
+    ) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+    scale_y_discrete(labels = label_wrap(28)) +
+    labs(
+      title = paste0("Unemployment rate by region, ", input$region_year),
+      subtitle = "Sorted from highest to lowest within each macro-area",
+      x = NULL,
+      y = NULL,
+      caption = "Source: Eurostat (lfst_r_lfu3rt)."
+    ) +
+    theme_dashboard() +
+    theme(
+      axis.text.x = element_blank(),
+      panel.grid.major.y = element_blank(),
+      strip.text.y = element_text(angle = 0, hjust = 0, face = "bold", size = 13)
+    )
+
+}, alt = reactive({
+  paste0(
+    "Bar chart of the unemployment rate of each Italian region in ", input$region_year,
+    ", grouped into North, Centre and South and Islands. ", regional_message(), "."
+  )
+}))
+
+
+# --------------------------------------------------
+# 10. Data table and download
+# --------------------------------------------------
+
+output$data_table <- renderTable({
+
+  gap_data() |>
+    arrange(desc(date)) |>
+    transmute(
+      Quarter = quarter_label,
+      `Italy (%)` = Italy,
+      `EU-27 (%)` = `EU-27`,
+      `Gap (pp)` = gap
+    )
+
+}, striped = TRUE, digits = 1)
+
+output$download_data <- downloadHandler(
+  filename = function() "italy_eu27_labour_market_quarterly.csv",
+  content = function(file) {
+    period_data() |>
+      transmute(
+        indicator = full_names[indicator_id],
+        area = country,
+        quarter = quarter_label,
+        date = date,
+        value = value
+      ) |>
+      write.csv(file, row.names = FALSE)
+  }
+)
+```

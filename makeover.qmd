@@ -1091,6 +1091,224 @@ ggplot(rich, aes(x = date, y = value, colour = group)) +
 
 **What we lose:** the chart is busier, with four lines instead of two. To keep the comparison fair, both panels use the same range, so the smaller movements (for example the overall unemployment rate) look flatter. The y-axes do not start at zero, which we flag in the caption.
 
+## 4d. Regional differences in unemployment across Italy
+
+To explore the geographical dimension of unemployment, we now introduce a regional map of Italy.
+
+The map uses a colour gradient to represent differences in unemployment rates across Italian regions. This makes it easier to identify geographical patterns and compare regional labour-market conditions.
+
+We use annual data from Eurostat at NUTS 2 level, covering the population aged 15–74. The map focuses on 2025, the latest available year in the dataset.
+
+### Downloading and preparing the regional data
+
+First, we download the regional unemployment rates directly from Eurostat.
+
+```{r}
+#| label: regional-packages
+
+# Load the packages required for the regional map
+library(eurostat)
+library(sf)
+library(ggplot2)
+library(dplyr)
+```
+
+```{r}
+#| label: regional-download
+#| message: false
+
+# Select the year to display
+map_year <- 2025
+
+# Download regional unemployment rates from Eurostat
+regional_unemployment_raw <- get_eurostat(
+  "lfst_r_lfu3rt",
+  filters = list(
+    freq = "A",
+    unit = "PC",
+    isced11 = "TOTAL",
+    sex = "T",
+    age = "Y15-74",
+    time = as.character(map_year)
+  ),
+  time_format = "date"
+)
+
+# Keep Italian NUTS 2 regions and prepare the variables
+regional_unemployment <- regional_unemployment_raw |>
+  filter(
+    grepl("^IT", geo),
+    nchar(geo) == 4,
+    !is.na(values)
+  ) |>
+  transmute(
+    geo = geo,
+    unemployment_rate = values
+  )
+
+# Check the downloaded observations
+regional_unemployment |>
+  arrange(desc(unemployment_rate))
+```
+
+### Downloading the geographical boundaries
+
+We now download the geographical boundaries of Italian NUTS 2 regions from Eurostat's GISCO service.
+
+```{r}
+#| label: regional-map-data
+#| message: false
+
+# Download NUTS 2 geographical boundaries
+italy_regions <- get_eurostat_geospatial(
+  output_class = "sf",
+  resolution = "10",
+  nuts_level = "2",
+  year = "2024",
+  crs = "3035"
+) |>
+  filter(CNTR_CODE == "IT")
+
+# Join regional unemployment rates to the geographical data
+italy_unemployment_map <- italy_regions |>
+  left_join(
+    regional_unemployment,
+    by = c("NUTS_ID" = "geo")
+  )
+
+# Check regional data coverage
+map_check <- italy_unemployment_map |>
+  st_drop_geometry() |>
+  summarise(
+    total_regions = n(),
+    regions_with_data = sum(!is.na(unemployment_rate)),
+    regions_without_data = sum(is.na(unemployment_rate))
+  )
+
+knitr::kable(
+  map_check,
+  caption = "Availability of regional unemployment data"
+)
+```
+
+### Creating the regional map
+
+We now create a choropleth map in which each region is coloured according to its unemployment rate.
+
+Darker colours indicate higher unemployment rates, while lighter colours indicate lower rates. Regions with unavailable data are displayed in grey. The same colour logic is used in the interactive dashboard.
+
+```{r}
+#| label: fig-italy-regional-map
+#| fig-cap: "Source: Eurostat, regional unemployment statistics (lfst_r_lfu3rt). Geographical boundaries: Eurostat GISCO, NUTS 2024. Grey areas indicate unavailable data."
+#| fig-alt: "Choropleth map of Italy divided into NUTS 2 regions. Each region is coloured according to its unemployment rate among people aged 15–74 in 2025. A continuous colour gradient represents differences in unemployment rates: darker colours mean higher unemployment and lighter colours mean lower unemployment."
+#| fig-width: 9
+#| fig-height: 8
+
+# Create the choropleth map
+p_regional <- ggplot(italy_unemployment_map) +
+
+  # Colour each region according to its unemployment rate
+  geom_sf(
+    aes(fill = unemployment_rate),
+    colour = "white",
+    linewidth = 0.3
+  ) +
+
+  # Colour-blind-friendly gradient (same as the dashboard): darker = higher unemployment
+  scale_fill_viridis_c(
+    option = "D",
+    direction = -1,
+    na.value = "grey85",
+    labels = scales::label_number(
+      accuracy = 0.1,
+      suffix = "%"
+    ),
+    name = "Unemployment rate"
+  ) +
+
+  # Add title and source information
+  labs(
+    title = paste(
+      "Regional unemployment across Italy,",
+      map_year
+    ),
+    subtitle = "Unemployment rate among people aged 15–74, by NUTS 2 region. Darker colour = higher unemployment.",
+    caption = "Source: Eurostat. Regional data and geographical boundaries from GISCO."
+  ) +
+
+  # Apply a minimal map style
+  theme_void(base_size = 12) +
+
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 16
+    ),
+    plot.subtitle = element_text(
+      size = 10.5,
+      colour = "grey30"
+    ),
+    # Wide colour bar at the bottom, as in the dashboard
+    legend.position = "bottom",
+    legend.key.width = unit(2.5, "cm"),
+    legend.key.height = unit(0.4, "cm"),
+    legend.title = element_text(
+      face = "bold",
+      size = 10
+    ),
+    legend.text = element_text(size = 9),
+    plot.caption = element_text(
+      size = 8,
+      colour = "grey40",
+      hjust = 0
+    ),
+    plot.title.position = "plot"
+  )
+
+# Display the map
+p_regional
+```
+
+### Regional unemployment ranking
+
+To complement the map, we also provide a table ranking regions by unemployment rate. This makes the exact values accessible without relying exclusively on colour differences.
+
+```{r}
+#| label: regional-ranking
+
+# Create a ranking of regions by unemployment rate
+regional_ranking <- italy_unemployment_map |>
+  st_drop_geometry() |>
+  filter(!is.na(unemployment_rate)) |>
+  transmute(
+    Region = NAME_LATN,
+    `Unemployment rate (%)` = round(unemployment_rate, 1)
+  ) |>
+  arrange(desc(`Unemployment rate (%)`))
+
+# Display the ranking
+knitr::kable(
+  regional_ranking,
+  caption = paste(
+    "Regional unemployment rates in Italy,",
+    map_year
+  )
+)
+```
+
+### Interpretation and limitations
+
+The regional map provides an additional perspective on the Italian labour market by highlighting geographical differences that are not visible in national aggregates.
+
+However, some limitations should be considered:
+
+- **Regional classification:** the map uses NUTS 2 statistical regions, which do not always correspond exactly to administrative regions. In particular, Trentino-Alto Adige is divided into the Autonomous Provinces of Bolzano and Trento.
+- **Annual frequency:** the map displays annual observations and therefore does not capture short-term fluctuations.
+- **Colour interpretation:** the gradient helps identify regional differences, but the ranking table should also be consulted for exact values.
+- **Data availability:** regions without available observations are displayed in grey and should not be interpreted as having a zero unemployment rate.
+
+The map complements the national and European comparisons by showing how unemployment is distributed across Italian regions.
+
 ## 5. Grammar of Graphics
 
 | | Original | Our version |
