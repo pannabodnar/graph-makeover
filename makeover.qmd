@@ -1,7 +1,7 @@
 ---
 title: "Radical makeover: Italy's labour market chart"
 subtitle: "Data Science – Assignment II"
-author: "Tim Brecht, Chiara Damico, Panna Bodnár"
+author: "Tim Brecht, Chiara D'Amico, Panna Bodnár"
 date: today
 format:
   html:
@@ -15,18 +15,20 @@ execute:
 
 ## 1. The original chart
 
-The original chart is an Instagram post by Fratelli d'Italia (March 2026).
+The original chart is an [Instagram post by Fratelli d'Italia](https://www.instagram.com/p/DWjGWFpjAe2/?img_index=4) (March 2026).
 
 The numbers come from ISTAT; the fact-check by Pagella Politica explains why the design is misleading.
 
-![Original post (Fratelli d'Italia, March 2026)](original.png){fig-alt="Original chart with two lines: employment rate rising from 60.1% in 2022 to 62.5% in 2025 and unemployment rate falling from 8.1% to 6.1%, each drawn on its own narrow y-axis." width=60%}
+![Original post (Fratelli d'Italia, March 2026)](original.png){fig-alt="Instagram post by Fratelli d'Italia claiming strong labour-market gains under the Meloni government: two lines over 2022–2025, employment rising from 60.1% to 62.5% and unemployment falling from 8.1% to 6.1%, each drawn on its own narrow y-axis so that small changes look large." width=60%}
 
 **What is wrong with it?**
 
-- Two different y-axes, each covering only 3–4 percentage points.
-- Only 2022–2025 is shown, so the earlier trend is invisible.
-- Light blue and pink axis labels on a light grey background are hard to read.
-- No source, no alternative text.
+- **Two different y-axes**, each covering only 3–4 percentage points. Truncating both axes makes small changes look dramatic (see the lie factor in Section 6).
+- **The crossing of the lines is meaningless.** The two lines intersect only because of where the two axes were placed; with any other axis choice they would not cross. Yet a crossing is the most eye-catching element of the chart.
+- **The right axis is not even evenly spaced.** Measured in the image, the steps 8.5 → 7.5 → 6.5 → 5.5 % are 128, 104 and 138 pixels apart, although each represents one percentage point. The left axis is regular (about 92 pixels per point).
+- **Only 2022–2025 is shown**, so the earlier trend is invisible. Moreover, the 2022 annual average covers January–October *before* the Meloni government took office (22 October 2022), so the "starting point" already contains pre-government growth.
+- **Readability:** light blue and pink axis labels on a light grey background are hard to read.
+- **No source, no alternative text.**
 
 ## 2. Data
 
@@ -49,8 +51,6 @@ We have two CSV files:
 - The other contains the unemployment rate.
 
 ```{r}
-#| label: find-files
-
 #| label: find-files
 
 # Specify the full names of the two CSV files
@@ -187,6 +187,8 @@ The original chart reports the following values:
 - Employment rate: 60.1 / 61.5 / 62.2 / 62.5
 - Unemployment rate: 8.1 / 7.7 / 6.5 / 6.1
 
+Our averages match up to ±0.1 percentage points (2022 employment: 60.2 vs. 60.1; 2024 unemployment: 6.6 vs. 6.5; 2025 unemployment: 6.0 vs. 6.1). The differences come from **data revisions**: we use the ISTAT edition of 29 October 2026, which was released after the post, and monthly labour-force estimates are routinely revised. The data are therefore consistent with the original.
+
 ## 3. Improved version (base)
 
 We now create a more informative version of the original chart.
@@ -195,9 +197,9 @@ Our main improvements are:
 
 - We show the entire period from 2018 to 2025.
 - We use monthly data instead of only four annual observations.
-- We use separate panels for the two indicators.
-- Both panels cover the same range of 10 percentage points.
-- We use colours that are easier to distinguish.
+- We use separate panels for the two indicators, so no line crossing can be misread.
+- Both panels cover the same range of 10 percentage points, so equal changes look equally large.
+- We use colours that are easier to distinguish, and we annotate the Covid shock.
 
 ### Preparing the graph
 
@@ -223,7 +225,7 @@ y_limits <- tibble(
   date = start_date
 )
 
-# Choose colour-blind-friendly colours
+# Choose colour-blind-friendly colours (Okabe-Ito)
 pal <- c(
   "Employment rate (15–64)" = "#0072B2",
   "Unemployment rate (15–74)" = "#D55E00"
@@ -244,6 +246,17 @@ gov_label <- tibble(
   value = 63.6,
   label = "Meloni government\n(Oct 2022)"
 )
+
+# Prepare the label explaining the Covid dip in unemployment
+covid_label <- tibble(
+  indicator = factor(
+    "Unemployment rate (15–74)",
+    levels = levels(labour$indicator)
+  ),
+  date = as.Date("2020-05-01"),
+  value = 6.9,
+  label = "Spring 2020: unemployment fell because\njob-seekers stopped searching (lockdown)"
+)
 ```
 
 ### Creating the graph
@@ -253,11 +266,11 @@ Now we combine all the elements using ggplot2.
 ```{r}
 #| label: fig-base
 #| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026)."
-#| fig-alt: "Two line charts of Italian labour-market rates, January 2018 to December 2025. Top: the employment rate (age 15-64) was about 58-59% in 2018-2019, fell to about 57% during the 2020 Covid shock, and has risen steadily since 2021 to 62.6% in December 2025. Bottom: the unemployment rate fell from about 11% in 2018 to 5.7% in December 2025, with a temporary drop and rebound in 2020. A dashed line marks October 2022, when the Meloni government took office; both trends were already under way before that date."
+#| fig-alt: "Italy's employment rate rose and its unemployment rate fell steadily from 2021 onwards, and most of this improvement happened before the Meloni government took office in October 2022. Two line charts, January 2018 to December 2025, each spanning 10 percentage points. Top: the employment rate (age 15-64) was about 58-59% in 2018-2019, fell to about 57% during the 2020 Covid shock and rose to 62.6% in December 2025. Bottom: the unemployment rate (age 15-74) fell from 11.0% in January 2018 to 5.7% in December 2025, with a temporary drop and rebound in 2020. A dashed vertical line marks October 2022."
 #| fig-width: 9
 #| fig-height: 7
 
-ggplot(labour, aes(x = date, y = value, colour = indicator)) +
+p_base <- ggplot(labour, aes(x = date, y = value, colour = indicator)) +
 
   # Set the y-axis limits
   geom_blank(data = y_limits) +
@@ -277,6 +290,17 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
     hjust = 1.05,
     vjust = 1,
     size = 3.2,
+    lineheight = 0.9
+  ) +
+
+  # Explain the Covid dip in the unemployment panel
+  geom_text(
+    data = covid_label,
+    aes(label = label),
+    colour = "grey30",
+    hjust = 0.5,
+    vjust = 1,
+    size = 3,
     lineheight = 0.9
   ) +
 
@@ -346,28 +370,277 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
     plot.title = element_text(face = "bold"),
     plot.title.position = "plot"
   )
+
+p_base
 ```
+
+The title claims that the trends began before October 2022. The numbers support this: in the 21 months from January 2021 to October 2022, the employment rate rose by 3.8 percentage points (56.8% → 60.6%); in the 38 months from October 2022 to December 2025, it rose by a further 2.0 points (→ 62.6%). Unemployment fell by 2.3 points before and 2.1 points after (10.1% → 7.8% → 5.7%). Section 4 turns this into a chart.
 
 ## 4. Adding and removing complexity
 
-*To do: simpler version (one line / two big numbers), richer version (inactivity rate, EU comparison, tooltips).*
+### 4a. Removing complexity: one message, two numbers per indicator
+
+The simplest honest version drops the time series completely and answers the question the original post implicitly raises: *how fast did the labour market improve before and after the change of government?* Because the two periods have different lengths, we compare the **average change per year** rather than the total change.
+
+```{r}
+#| label: fig-simple
+#| fig-cap: "Average annual change in percentage points. Before: January 2021 – October 2022 (21 months); after: October 2022 – December 2025 (38 months). Source: ISTAT."
+#| fig-alt: "Bar chart: the labour market improved faster before the Meloni government took office than afterwards. The employment rate rose by 2.2 percentage points per year between January 2021 and October 2022, and by 0.6 points per year between October 2022 and December 2025. The unemployment rate fell by 1.3 points per year before and by 0.7 points per year after."
+#| fig-width: 8
+#| fig-height: 4.5
+
+# Number of months between two dates
+n_months <- function(from, to) {
+  (as.integer(format(to, "%Y")) - as.integer(format(from, "%Y"))) * 12 +
+    as.integer(format(to, "%m")) - as.integer(format(from, "%m"))
+}
+
+d0 <- as.Date("2021-01-01")   # start: after the first Covid year
+d1 <- as.Date("2022-10-01")   # month the Meloni government took office
+d2 <- end_date                # last observation
+
+pace <- labour |>
+  filter(date %in% c(d0, d1, d2)) |>
+  arrange(indicator, date) |>
+  group_by(indicator) |>
+  summarise(
+    before = (value[2] - value[1]) / n_months(d0, d1) * 12,
+    after  = (value[3] - value[2]) / n_months(d1, d2) * 12,
+    .groups = "drop"
+  ) |>
+  pivot_longer(c(before, after), names_to = "period", values_to = "change") |>
+  mutate(
+    period = factor(
+      period,
+      levels = c("before", "after"),
+      labels = c("Before\nJan 2021 – Oct 2022", "After\nOct 2022 – Dec 2025")
+    )
+  )
+
+ggplot(pace, aes(x = period, y = change, fill = indicator)) +
+
+  # Bars start at zero, so their length is proportional to the change
+  geom_col(width = 0.6) +
+  geom_hline(yintercept = 0, colour = "grey30") +
+
+  # Direct labels instead of a y-axis
+  geom_text(
+    aes(
+      label = sprintf("%+.1f pp / year", change),
+      vjust = ifelse(change > 0, -0.5, 1.5)
+    ),
+    fontface = "bold",
+    size = 4
+  ) +
+
+  facet_wrap(~ indicator) +
+  scale_fill_manual(values = pal, guide = "none") +
+  scale_y_continuous(expand = expansion(mult = 0.2)) +
+
+  labs(
+    title = "The labour market improved faster before October 2022 than after",
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(face = "bold", hjust = 0, size = 12),
+    axis.text.y = element_blank(),
+    panel.grid = element_blank(),
+    plot.title = element_text(face = "bold"),
+    plot.title.position = "plot"
+  )
+```
+
+**What we gain:** the message is readable in two seconds, and it directly tests the post's implicit claim.
+
+**What we lose:** the dynamics. In particular, the "before" period includes the rebound after the Covid shock, which was always going to be fast. The chart therefore does **not** show that the government slowed the recovery; it only shows that the improvement did not start with it. This is exactly why we still prefer the full time series as our main version.
+
+### 4b. Adding complexity: who benefits?
+
+Our ISTAT files also contain breakdowns by sex and age group. Adding them shows what the aggregate rates hide: a persistent gender gap in employment and a much higher unemployment rate for young people.
+
+```{r}
+#| label: fig-rich
+#| fig-cap: "Monthly, seasonally adjusted. Note: the two panels use different y-axis ranges. Source: ISTAT."
+#| fig-alt: "Two line charts, January 2018 to December 2025, showing that aggregate rates hide large differences between groups. Top: the employment rate (age 15-64) of men rose from 67.0% to 71.1% and that of women from 49.3% to 54.0%, so the gender gap stayed at about 17 percentage points. Bottom: youth unemployment (age 15-24) fell from about 32% to 19.9%, far above the overall rate, which fell from 11.0% to 5.7%. A dashed vertical line marks October 2022."
+#| fig-width: 9
+#| fig-height: 7
+
+# Read a whole ISTAT file, keeping sex and age
+read_all <- function(file) {
+  read_csv(file, show_col_types = FALSE) |>
+    transmute(
+      date = as.Date(paste0(TIME_PERIOD, "-01")),
+      sex = SEX,
+      age = AGE,
+      value = Observation
+    )
+}
+
+rich <- bind_rows(
+
+  # Employment rate 15-64 by sex
+  read_all(file_emp) |>
+    filter(age == "Y15-64", sex %in% c(1, 2)) |>
+    mutate(
+      panel = "Employment rate (15–64), by sex",
+      group = ifelse(sex == 1, "Men", "Women")
+    ),
+
+  # Unemployment rate: all (15-74) vs. youth (15-24)
+  read_all(file_unemp) |>
+    filter(sex == 9, age %in% c("Y15-74", "Y15-24")) |>
+    mutate(
+      panel = "Unemployment rate, total vs. youth",
+      group = ifelse(age == "Y15-24", "Youth 15–24", "All 15–74")
+    )
+) |>
+  filter(date >= start_date, date <= end_date) |>
+  mutate(panel = factor(panel, levels = unique(panel)))
+
+stopifnot(!anyNA(rich$value))
+
+rich_last <- rich |>
+  group_by(panel, group) |>
+  slice_max(date, n = 1) |>
+  ungroup()
+
+pal_rich <- c(
+  "Men"         = "#0072B2",
+  "Women"       = "#CC79A7",
+  "All 15–74"   = "#D55E00",
+  "Youth 15–24" = "#E69F00"
+)
+
+ggplot(rich, aes(x = date, y = value, colour = group)) +
+
+  geom_vline(xintercept = gov_start, linetype = "dashed", colour = "grey45") +
+
+  geom_line(linewidth = 0.8) +
+  geom_point(data = rich_last, size = 2) +
+
+  # Direct labels replace the legend
+  geom_text(
+    data = rich_last,
+    aes(label = sprintf("%s  %.1f%%", group, value)),
+    hjust = -0.1,
+    size = 3.4,
+    fontface = "bold"
+  ) +
+
+  facet_wrap(~ panel, ncol = 1, scales = "free_y") +
+
+  scale_colour_manual(values = pal_rich, guide = "none") +
+  scale_x_date(
+    date_breaks = "1 year",
+    date_labels = "%Y",
+    expand = expansion(mult = c(0.01, 0.22))
+  ) +
+  scale_y_continuous(labels = function(x) paste0(x, "%")) +
+
+  labs(
+    title = "Behind the averages: a stable gender gap and high youth unemployment",
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(face = "bold", hjust = 0, size = 12),
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold"),
+    plot.title.position = "plot"
+  )
+```
+
+**What we gain:** the gender gap in employment was about 17.7 percentage points in January 2018 and still 17.1 points in December 2025. Youth unemployment fell sharply, from 32.3% in January 2021 to 22.6% in October 2022, but only to 19.9% by December 2025. The same before/after pattern holds for young people.
+
+**What we lose:** the chart is busier, and the two panels can no longer share a 10-point range, because youth unemployment moves over more than 10 points. A reader has to check the axes more carefully, which we flag in the caption.
+
+### 4c. Adding interactivity
+
+In the lecture, interactivity (tooltips, range sliders) is used to let readers pick their own context. The version below lets readers hover over every month and use the range slider to zoom in on, for example, only 2022–2025, i.e. the original post's view, and then zoom out again to see what it left out.
+
+```{r}
+#| label: fig-interactive
+#| eval: !expr requireNamespace("plotly", quietly = TRUE)
+#| fig-cap: "Interactive version: hover for monthly values, drag the slider below the chart to change the period. Source: ISTAT."
+
+library(plotly)
+
+y_ranges <- list(
+  "Employment rate (15–64)"   = c(54, 64),
+  "Unemployment rate (15–74)" = c(4, 14)
+)
+
+make_panel <- function(ind) {
+  labour |>
+    filter(indicator == ind) |>
+    plot_ly(
+      x = ~date,
+      y = ~value,
+      type = "scatter",
+      mode = "lines",
+      name = ind,
+      line = list(color = pal[[ind]], width = 2),
+      hovertemplate = paste0(ind, "<br>%{x|%b %Y}: %{y:.1f}%<extra></extra>")
+    ) |>
+    layout(
+      yaxis = list(range = y_ranges[[ind]], ticksuffix = "%", title = "")
+    )
+}
+
+subplot(
+  make_panel(levels(labour$indicator)[1]),
+  make_panel(levels(labour$indicator)[2]),
+  nrows = 2,
+  shareX = TRUE
+) |>
+  layout(
+    xaxis = list(rangeslider = list(visible = TRUE)),
+    legend = list(orientation = "h", x = 0, y = 1.08),
+    shapes = list(
+      list(
+        type = "line",
+        x0 = gov_start, x1 = gov_start,
+        y0 = 0, y1 = 1, yref = "paper",
+        line = list(dash = "dash", color = "grey", width = 1)
+      )
+    ),
+    annotations = list(
+      list(
+        x = gov_start, y = 1, yref = "paper",
+        text = "Meloni government (Oct 2022)",
+        showarrow = FALSE, xanchor = "right", font = list(size = 11)
+      )
+    )
+  )
+```
+
 
 ## 5. Grammar of Graphics
 
-| | Original | Our version |
-|---|---|---|
-| Data | Annual averages 2022–2025 | Monthly, seasonally adjusted, 2018–2025 |
-| Aesthetics | x = year, y = rate, colour = indicator | x = month, y = rate, colour = indicator, facet = indicator |
-| Geoms | line + point + text labels | line, point + label at last value, vline |
-| Scales | Two y-axes (59.5–63.5 % and 5.5–8.5 %) | Two panels, each spanning 10 pp; Okabe-Ito palette |
+| | Original | Base version (3) | Simple version (4a) | Rich version (4b) |
+|---|---|---|---|---|
+| **Data** | Annual averages 2022–2025, 2 indicators | Monthly, seasonally adjusted, 2018–2025, 2 indicators | Monthly values at three dates (Jan 2021, Oct 2022, Dec 2025) | Monthly 2018–2025, by sex (employment) and age (unemployment) |
+| **Statistic** | Annual mean | Identity (raw monthly values) | Average change per year in two periods | Identity |
+| **Aesthetics** | x = year, y = rate, colour = indicator | x = month, y = rate, colour = indicator | x = period, y = change, fill = indicator | x = month, y = rate, colour = group |
+| **Geoms** | Line + point + boxed text labels | Line, point + label at last value, vline, text annotations | Bar (col), text labels, zero line | Line, point + label at last value, vline |
+| **Scales** | x: discrete years; y: two axes (59.5–63.5% and 5.5–8.5%), right axis unevenly spaced | x: continuous date; y: linear, each panel spans 10 pp; Okabe-Ito colours | x: discrete period; y: linear, starting at zero | x: continuous date; y: linear, free per panel; Okabe-Ito colours |
+| **Facets / coordinates** | One Cartesian panel with a dual axis | Facet by indicator (1 column) | Facet by indicator (side by side) | Facet by indicator (1 column) |
+| **Annotations / theme** | Decorative headline, legend, grey background | Minimal theme, government and Covid annotations, direct labels | Minimal theme, no y-axis (direct labels) | Minimal theme, direct labels replace the legend |
+
+The interactive version (4c) uses the same data, aesthetics and facets as the base version but adds two **interaction layers**: tooltips (hover) and a range selector on the x scale.
 
 ## 6. Link to Tufte
 
 Tufte's principles help us evaluate the original chart and explain the design choices behind our improved version.
 
-### Lie factor
+### Lie factor and proportionality
 
-The lie factor measures how much a graphic exaggerates or understates an effect compared with the actual data.
+Tufte's first principle is that *the representation of numbers should be proportional to the numerical quantities represented*. The lie factor measures how far a graphic departs from this.
 
 $$
 \text{Lie factor} =
@@ -380,22 +653,33 @@ The original chart uses truncated y-axes, starting at 59.5% for employment and 5
 - **Employment:** The actual rate increases from 60.1% to 62.5% (approximately 4%). In the chart, the height above the axis baseline increases fivefold, resulting in a lie factor of approximately 100.
 - **Unemployment:** The actual rate decreases from 8.1% to 6.1% (approximately 25%). The visual decrease is approximately 77%, resulting in a lie factor of around 3.
 
-Our redesigned chart shows the longer-term development from 2018 to 2025 and uses separate panels with equal ranges of 10 percentage points, providing more context and making the trends easier to interpret.
+The unevenly spaced right axis adds a further distortion: even *within* the chart, one percentage point of unemployment is not always drawn the same length.
 
-### Data-ink ratio
+Our redesigned chart shows the longer-term development from 2018 to 2025 and uses separate panels with equal ranges of 10 percentage points. The simple version (4a) goes further and uses bars starting at zero, so bar length is proportional to the change.
 
-Tufte argues that visualizations should maximize the use of ink that communicates information and minimize unnecessary decoration.
+### Show data variation, not design variation
 
-Our redesigned chart follows this principle through a minimal theme, limited gridlines, meaningful colours and direct labels for the latest observations. Each visual element serves a purpose.
+Tufte asks that differences in a graphic reflect the data, not design choices. In the original, the two lines cross and diverge dramatically, but this "variation" comes from the choice of two axes, not from the data. In our version, both panels use the same 10-point range, so a steeper line really means a larger change.
+
+### Quotes in context
+
+Tufte warns against showing data without context. The original shows four annual values with no history, so the reader cannot tell whether 2022–2025 is unusual. Our base version adds the years 2018–2021, including the Covid shock, and the rich version (4b) adds the groups behind the averages. The interactive version (4c) makes this point tangible: readers can zoom in on the original's narrow window and then zoom out.
+
+### Data-ink ratio and mobilizing every element
+
+Tufte argues that visualizations should maximize the use of ink that communicates information and minimize unnecessary decoration ("decorate the construction, never construct decoration").
+
+Our redesigned chart follows this principle through a minimal theme, limited gridlines and meaningful colours. Several elements do double duty, as Tufte recommends: the labels at the end of each line show the latest value *and* replace the legend; the facet strips name the indicator *and* separate the scales; in the simple version, the bar labels replace the y-axis entirely.
 
 ### Accessibility and non-data ink
 
 There can be a tension between minimizing visual elements and making charts accessible. Some additional elements improve understanding for different audiences:
 
-- Colour-blind-friendly colours help distinguish the indicators.
-- Direct labels make values easier to read.
-- Annotations identify the start of the Meloni government.
-- Alternative text makes the chart accessible to screen-reader users.
+- **We do not rely on colour alone:** facet titles and direct labels identify each line, so the charts remain readable in greyscale.
+- **Colour-blind-friendly colours** (Okabe-Ito palette) with sufficient contrast.
+- **Annotations** identify the start of the Meloni government and explain the Covid dip, which would otherwise look counter-intuitive.
+- **Alternative text** states the key message first and then describes the chart, as recommended in the lecture; we checked our charts against the main points of the Chartability checklist (contrast, colour dependence, text alternatives, readable font sizes).
+- **Mobile view:** more than half of web traffic is mobile. Our single-column facets fold well on narrow screens; the long title would need to be shortened for a phone, and the simple version (4a) is the one we would use on social media, where the original was posted.
 
 **Our aim is not simply to minimize visual elements, but to ensure that each one contributes to clarity, accuracy or accessibility.**
 
