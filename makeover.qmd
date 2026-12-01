@@ -1,7 +1,7 @@
 ---
 title: "Radical makeover: Italy's labour market chart"
 subtitle: "Data Science – Assignment II"
-author: "Tim Brecht, Chiara Damico, Panna Bodnár"
+author: "Tim Brecht, Chiara D'Amico, Panna Bodnár"
 date: today
 format:
   html:
@@ -25,7 +25,7 @@ The numbers come from ISTAT; the fact-check by Pagella Politica explains why the
 
 - Two different y-axes, each covering only 3–4 percentage points.
 - Only 2022–2025 is shown, so the earlier trend is invisible.
-- Light blue and pink axis labels on a light grey background are hard to read.
+- Bold text makes harder to read
 - No source, no alternative text.
 
 ## 2. Data
@@ -39,6 +39,8 @@ library(readr)
 library(dplyr)
 library(tidyr)
 library(ggplot2)
+library(eurostat)
+library(plotly)
 ```
 
 ### Finding the data files
@@ -81,8 +83,8 @@ The original ISTAT files contain observations for different genders and age grou
 
 We only want:
 
-- Total population (SEX == 9)
-- The relevant age group for each indicator.
+- Total population
+- The relevant age group for each indicator, using ISTAT defitions for employment and unemployment rates.
 
 We create a function to avoid repeating the same cleaning steps twice.
 
@@ -168,7 +170,7 @@ annual_data <- labour |>
   group_by(indicator, year) |>
   summarise(
     mean = round(mean(value), 1),
-    .groups = "drop"
+    .groups = "drop" #avoid unexpected behaviours
   )
 
 # Put the years into separate columns
@@ -189,15 +191,16 @@ The original chart reports the following values:
 
 ## 3. Improved version (base)
 
-We now create a more informative version of the original chart.
+We now develop a more informative and readable version of the original chart while keeping its overall structure.
 
-Our main improvements are:
-
-- We show the entire period from 2018 to 2025.
-- We use monthly data instead of only four annual observations.
-- We use separate panels for the two indicators.
+- We extend the time span to show monthly trends from 2018 to 2025.
+- We use separate panels for employment and unemployment rates.
 - Both panels cover the same range of 10 percentage points.
-- We use colours that are easier to distinguish.
+- We add annual markers and value labels to highlight December observations.
+- We use a colour-blind-friendly palette.
+- We include a reference line marking the start of the Meloni government in October 2022.
+
+Additional context: a vertical reference line marks the beginning of the Meloni government in October 2022, providing a temporal reference for interpreting the trends.
 
 ### Preparing the graph
 
@@ -244,6 +247,19 @@ gov_label <- tibble(
   value = 63.6,
   label = "Meloni government\n(Oct 2022)"
 )
+
+# Select the December observation for each year
+# The label sits where the line is not:
+# above-left for the rising employment line, above-right for the falling unemployment line
+annual_points <- labour |>
+  filter(format(date, "%m") == "12") |>
+  mutate(
+    year = format(date, "%Y"),
+    label_hjust = if_else(indicator == "Employment rate (15–64)", 1.1, -0.1)
+  )
+
+# Yearly ticks only up to the last year with data (no empty year on the right)
+year_breaks <- seq(as.Date("2018-01-01"), as.Date("2025-01-01"), by = "year")
 ```
 
 ### Creating the graph
@@ -252,61 +268,60 @@ Now we combine all the elements using ggplot2.
 
 ```{r}
 #| label: fig-base
-#| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026)."
-#| fig-alt: "Two line charts of Italian labour-market rates, January 2018 to December 2025. Top: the employment rate (age 15-64) was about 58-59% in 2018-2019, fell to about 57% during the 2020 Covid shock, and has risen steadily since 2021 to 62.6% in December 2025. Bottom: the unemployment rate fell from about 11% in 2018 to 5.7% in December 2025, with a temporary drop and rebound in 2020. A dashed line marks October 2022, when the Meloni government took office; both trends were already under way before that date."
+#| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026). Note: employment rate refers to ages 15–64; unemployment rate refers to ages 15–74. Annual markers show the latest available monthly observation in each year. The y-axes do not start at zero."
+#| fig-alt: "Two vertically stacked line charts showing Italy's monthly, seasonally adjusted employment and unemployment rates from January 2018 to December 2025. The employment rate, for ages 15–64, fell during 2020 and increased thereafter, reaching 62.6% in December 2025. The unemployment rate, for ages 15–74, generally declined, reaching 5.7% in December 2025. Each year has a labelled point showing its latest available monthly value. A dashed vertical line marks 22 October 2022, when the Meloni government took office."
 #| fig-width: 9
 #| fig-height: 7
 
 ggplot(labour, aes(x = date, y = value, colour = indicator)) +
 
-  # Set the y-axis limits
+  # Set the y-axis range
   geom_blank(data = y_limits) +
 
-  # Add a vertical line for the start of the Meloni government
+  # Mark the start of the Meloni government
   geom_vline(
     xintercept = gov_start,
     linetype = "dashed",
     colour = "grey45"
   ) +
 
-  # Add a label next to the vertical line
+  # Label the government change
   geom_text(
     data = gov_label,
     aes(label = label),
     colour = "grey30",
     hjust = 1.05,
     vjust = 1,
-    size = 3.2,
+    size = 3.5,
     lineheight = 0.9
   ) +
 
-  # Draw the two lines
+  # Draw the monthly trends
   geom_line(linewidth = 0.9) +
 
-  # Highlight the last observation
+  # Highlight the latest observation of each year
   geom_point(
-    data = last_points,
-    size = 2.2
+    data = annual_points,
+    size = 2
   ) +
 
-  # Add the value of the last observation
+  # Display the value next to each annual point
   geom_text(
-    data = last_points,
-    aes(label = sprintf("%.1f%%", value)),
-    hjust = -0.25,
-    size = 3.6,
-    fontface = "bold",
+    data = annual_points,
+    aes(label = sprintf("%.1f%%", value), hjust = label_hjust),
+    vjust = -0.7,
+    size = 3.5,
     show.legend = FALSE
   ) +
 
-  # Put the indicators into separate panels
+  # Separate the two indicators into panels
   facet_wrap(
     ~ indicator,
     ncol = 1,
     scales = "free_y"
   ) +
 
-  # Apply our chosen colours
+  # Apply the colour palette
   scale_colour_manual(
     values = pal,
     guide = "none"
@@ -314,7 +329,7 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
 
   # Format the x-axis
   scale_x_date(
-    date_breaks = "1 year",
+    breaks = year_breaks,
     date_labels = "%Y",
     expand = expansion(mult = c(0.01, 0.08))
   ) +
@@ -325,32 +340,756 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
     breaks = scales::breaks_width(2)
   ) +
 
-  # Add the title and subtitle
+  # Add title and subtitle
   labs(
-    title = "Italy: employment up, unemployment down – trends that began before October 2022",
-    subtitle = "Monthly, seasonally adjusted. Both panels span 10 percentage points.",
+    title = "Italy's labour market, 2018–2025",
+    subtitle = "Monthly, seasonally adjusted rates. Markers show the latest observation in each calendar year.\nDashed line: start of the Meloni government (22 October 2022).",
     x = NULL,
     y = NULL
   ) +
 
   # Apply a clean visual style
-  theme_minimal(base_size = 12) +
+  theme_minimal(base_size = 13) +
 
   theme(
     strip.text = element_text(
       face = "bold",
       hjust = 0,
-      size = 12
+      size = 13
     ),
     panel.grid.minor = element_blank(),
-    plot.title = element_text(face = "bold"),
+    panel.grid.major.x = element_blank(),
+    plot.title = element_text(
+      face = "bold",
+      size = 16
+    ),
+    plot.subtitle = element_text(
+      size = 11,
+      colour = "grey30"
+    ),
     plot.title.position = "plot"
   )
 ```
 
-## 4. Adding and removing complexity
 
-*To do: simpler version (one line / two big numbers), richer version (inactivity rate, EU comparison, tooltips).*
+## 4a. Comparing Italy with the European Union
+
+We now extend the analysis by comparing Italy's labour-market developments with the European Union.
+
+The main additions are:
+
+- We include the EU-27 as a benchmark to provide a broader European perspective.
+- We use quarterly, seasonally adjusted data from Eurostat.
+- We calculate annual averages to summarise the evolution over time.
+- We add a third panel that shows the change since the start of the period (2018 Q1).
+- We use an interactive chart that displays exact values when hovering over the observations.
+- We keep the reference line marking the beginning of the Meloni government in October 2022.
+
+```{r}
+#| label: eu-packages
+#| message: false
+
+# Extra packages for this section (plotly is no longer needed)
+library(ggiraph)   # interactive ggplot (keeps titles, captions and labels)
+library(patchwork) # combine several plots into one figure
+library(ggrepel)   # labels that do not overlap
+```
+
+### Downloading and preparing the data
+
+We use Eurostat data to ensure that the Italian and European indicators are based on the same statistical source and definitions.
+
+The employment rate refers to the population aged 15–64, while the unemployment rate refers to the population aged 15–74, following the standard definitions used in the respective datasets.
+
+#### Downloading the data
+
+```{r}
+#| label: eu-download
+#| message: false
+
+# Download quarterly employment data from Eurostat
+employment_eu <- get_eurostat(
+  "lfsi_emp_q",
+  filters = list(
+    geo = c("IT", "EU27_2020"),
+    age = "Y15-64",
+    sex = "T",
+    s_adj = "SA",
+    unit = "PC_POP",
+    indic_em = "EMP_LFS"
+  ),
+  time_format = "date"
+)
+
+# Download quarterly unemployment data from Eurostat
+unemployment_eu <- get_eurostat(
+  "une_rt_q",
+  filters = list(
+    geo = c("IT", "EU27_2020"),
+    age = "Y15-74",
+    sex = "T",
+    s_adj = "SA",
+    unit = "PC_ACT"
+  ),
+  time_format = "date"
+)
+```
+
+#### Combining and cleaning the datasets
+
+```{r}
+#| label: eu-data-preparation
+
+# Prepare employment data
+employment_eu <- employment_eu |>
+  filter(
+    time >= as.Date("2018-01-01"),
+    time <= as.Date("2025-12-31")
+  ) |>
+  transmute(
+    date = time,
+    value = values,
+    indicator = "Employment rate (15–64)",
+    geo = geo
+  )
+
+# Prepare unemployment data
+unemployment_eu <- unemployment_eu |>
+  filter(
+    time >= as.Date("2018-01-01"),
+    time <= as.Date("2025-12-31")
+  ) |>
+  transmute(
+    date = time,
+    value = values,
+    indicator = "Unemployment rate (15–74)",
+    geo = geo
+  )
+
+# Combine the two indicators
+comparison <- bind_rows(
+  employment_eu,
+  unemployment_eu
+) |>
+  filter(!is.na(value)) |>
+  mutate(
+    country = case_when(
+      geo == "IT" ~ "Italy",
+      geo == "EU27_2020" ~ "EU-27"
+    ),
+    indicator = factor(
+      indicator,
+      levels = c(
+        "Employment rate (15–64)",
+        "Unemployment rate (15–74)"
+      )
+    )
+  ) |>
+  arrange(indicator, country, date)
+
+# Check the number of observations for each series
+comparison |>
+  count(indicator, country)
+```
+
+#### Calculating annual averages
+
+In addition to the quarterly trends, we calculate annual averages. This provides a clearer summary of the differences between Italy and the EU over time.
+
+We calculate each average using the four quarterly observations available for that year.
+
+```{r}
+#| label: eu-annual-averages
+
+# Calculate annual averages for each country and indicator
+annual_means <- comparison |>
+  mutate(
+    year = format(date, "%Y")
+  ) |>
+  group_by(indicator, country, year) |>
+  summarise(
+    quarters_available = sum(!is.na(value)),
+    annual_average = if (
+      quarters_available == 4
+    ) {
+      mean(value, na.rm = TRUE)
+    } else {
+      NA_real_
+    },
+    .groups = "drop"
+  ) |>
+  mutate(
+    annual_average = round(annual_average, 1)
+  )
+
+# Prepare the table for presentation
+annual_table <- annual_means |>
+  mutate(
+    annual_average = if_else(
+      is.na(annual_average),
+      "n.a.",
+      paste0(sprintf("%.1f", annual_average), "%")
+    )
+  ) |>
+  select(year, indicator, country, annual_average) |>
+  unite(
+    series,
+    indicator,
+    country,
+    sep = " - "
+  ) |>
+  pivot_wider(
+    names_from = series,
+    values_from = annual_average
+  ) |>
+  arrange(year)
+
+# Display the annual averages
+knitr::kable(
+  annual_table,
+  caption = "Annual average employment and unemployment rates, Italy and EU-27 (%)"
+)
+```
+
+### Creating the interactive graph
+
+The figure has three panels stacked vertically, so each one is wide enough to read, and each one has a clear job:
+
+1. **Employment rate:** how the level changed over time, Italy against the EU-27.
+2. **Unemployment rate:** the same comparison for unemployment.
+3. **Change since 2018 Q1:** one simple number per country, so the reader does not have to guess it from the lines.
+
+Colour, line width and direct labels all identify the two areas, so the chart also works in black and white and for readers with colour vision deficiencies. Hovering over a point (or a bar) shows the exact value.
+
+#### Preparing the graph
+
+```{r}
+#| label: eu-graph-preparation
+
+# Colour-blind-safe colours: Italy in blue, EU-27 in dark grey
+country_colours <- c("Italy" = "#0072B2", "EU-27" = "#5A5A5A")
+
+# Italy is slightly thicker than the EU-27 benchmark
+country_widths <- c("Italy" = 1.1, "EU-27" = 0.8)
+
+# Yearly ticks only up to the last year with data (no empty years on the right)
+year_breaks <- seq(as.Date("2018-01-01"), as.Date("2025-01-01"), by = "year")
+
+# Key dates
+event_date    <- as.Date("2022-10-22")  # Meloni government takes office
+baseline_date <- as.Date("2018-01-01")  # 2018 Q1: first quarter in the data
+latest_date   <- max(comparison$date)   # latest quarter in the data
+
+# Helper to write a quarter as "2022 Q3"
+quarter_name <- function(d) paste(format(d, "%Y"), quarters(d))
+
+# Text shown when hovering over a point
+comparison <- comparison |>
+  mutate(
+    tooltip = paste0(
+      country, "\n",
+      indicator, "\n",
+      quarter_name(date), ": ", sprintf("%.1f%%", value)
+    )
+  )
+
+# Change in percentage points between 2018 Q1 and the latest quarter
+changes <- comparison |>
+  filter(date %in% c(baseline_date, latest_date)) |>
+  group_by(indicator, country) |>
+  summarise(
+    change = value[date == latest_date] - value[date == baseline_date],
+    .groups = "drop"
+  ) |>
+  mutate(
+    tooltip = paste0(
+      country, "\n",
+      indicator, "\n",
+      "Change since ", quarter_name(baseline_date), ": ",
+      sprintf("%+.1f pp", change)
+    )
+  )
+
+# Small helper to read one change from the table
+get_change <- function(ind, cty) {
+  changes |>
+    filter(indicator == ind, country == cty) |>
+    pull(change)
+}
+```
+
+#### Creating the panels
+
+```{r}
+#| label: eu-panels
+
+# One common clean theme for all panels
+chart_theme <- theme_minimal(base_size = 13) +
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.major.y = element_line(colour = "grey88"),
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(colour = "grey30", size = 11),
+    plot.title.position = "plot",
+    strip.text = element_text(face = "bold", hjust = 0, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    # Space around each panel (top, right, bottom, left in points)
+    plot.margin = margin(t = 10, r = 10, b = 30, l = 10)
+  )
+
+# Function that draws one line panel (used for both indicators)
+make_line_panel <- function(ind, title, subtitle, show_event_label = FALSE) {
+
+  d <- comparison |> filter(indicator == ind)
+
+  # Last observation of each country, used for the direct labels
+  last_points <- d |>
+    filter(date == latest_date) |>
+    mutate(label = paste0(country, " ", sprintf("%.1f%%", value)))
+
+  p <- ggplot(
+    d,
+    aes(x = date, y = value, colour = country, group = country)
+  ) +
+    # Reference line: start of the Meloni government
+    geom_vline(xintercept = event_date, linetype = "dotted", colour = "grey40") +
+    # Quarterly trends
+    geom_line(aes(linewidth = country)) +
+    # Points with hover text
+    geom_point_interactive(
+      aes(tooltip = tooltip, data_id = paste(country, date)),
+      size = 1.5
+    ) +
+    # Direct labels at the end of the lines (instead of a legend)
+    geom_text_repel(
+      data = last_points,
+      aes(label = label),
+      direction = "y",
+      hjust = 0,
+      nudge_x = 100,
+      segment.colour = NA,
+      fontface = "bold",
+      size = 4
+    ) +
+    scale_colour_manual(values = country_colours) +
+    scale_linewidth_manual(values = country_widths) +
+    scale_x_date(
+      breaks = year_breaks,
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.01, 0.14))
+    ) +
+    scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      expand = expansion(mult = c(0.15, 0.08))
+    ) +
+    coord_cartesian(clip = "off") +
+    labs(title = title, subtitle = subtitle) +
+    chart_theme
+
+  # Name the reference line directly in the chart (first panel only)
+  if (show_event_label) {
+    p <- p +
+      annotate(
+        "text",
+        x = event_date + 25,
+        y = -Inf,
+        label = "Meloni government\ntakes office\n(22 Oct 2022)",
+        hjust = 0,
+        vjust = -0.3,
+        size = 3.6,
+        lineheight = 0.9,
+        colour = "grey30"
+      )
+  }
+
+  p
+}
+
+p_emp <- make_line_panel(
+  "Employment rate (15–64)",
+  "Employment rate",
+  "% of population aged 15–64",
+  show_event_label = TRUE
+)
+
+p_unemp <- make_line_panel(
+  "Unemployment rate (15–74)",
+  "Unemployment rate",
+  "% of labour force aged 15–74"
+)
+
+# Third panel: change since 2018 Q1, in percentage points
+p_change <- ggplot(
+  changes,
+  aes(x = country, y = change, fill = country)
+) +
+  geom_hline(yintercept = 0, colour = "grey30") +
+  geom_col_interactive(
+    aes(tooltip = tooltip, data_id = paste(indicator, country)),
+    width = 0.6
+  ) +
+  geom_text(
+    aes(
+      label = sprintf("%+.1f pp", change),
+      vjust = ifelse(change >= 0, -0.4, 1.3)
+    ),
+    fontface = "bold",
+    size = 4.2
+  ) +
+  facet_wrap(~ indicator) +
+  scale_fill_manual(values = country_colours) +
+  scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
+  labs(
+    title = paste("Change since", quarter_name(baseline_date)),
+    subtitle = paste0(
+      "Percentage points, ", quarter_name(baseline_date), " to ",
+      quarter_name(latest_date),
+      ". Employment: higher is better. Unemployment: lower is better."
+    )
+  ) +
+  chart_theme
+```
+
+#### Combining the panels
+
+```{r}
+#| label: fig-eu-comparison
+#| warning: false
+#| fig-alt: "Three panels comparing Italy and the EU-27 from 2018 to 2025. The top panels show quarterly employment and unemployment rates. The bottom panel shows the change in each rate since 2018 Q1 in percentage points."
+
+# Combine the three panels and add a title that states the message
+p_all <- p_emp / p_unemp / p_change +
+  plot_layout(heights = c(3, 3, 2.5)) +
+  plot_annotation(
+    title = "Italy and the EU-27: labour-market trends, 2018–2025",
+    subtitle = paste(strwrap(sprintf(
+      "Since %s, the employment rate changed by %+.1f pp in Italy and %+.1f pp in the EU-27. The unemployment rate changed by %+.1f pp and %+.1f pp.",
+      quarter_name(baseline_date),
+      get_change("Employment rate (15–64)", "Italy"),
+      get_change("Employment rate (15–64)", "EU-27"),
+      get_change("Unemployment rate (15–74)", "Italy"),
+      get_change("Unemployment rate (15–74)", "EU-27")
+    ), width = 95), collapse = "\n"),
+    caption = paste0(
+      "Source: Eurostat (lfsi_emp_q, une_rt_q), quarterly, seasonally adjusted. ",
+      "Dotted line: 22 October 2022.\n",
+      "The y-axes of the line panels do not start at zero. ",
+      "The EU-27 includes Italy. The chart shows changes, not causes."
+    ),
+    theme = theme(
+      plot.title = element_text(face = "bold", size = 17),
+      plot.subtitle = element_text(colour = "grey30", size = 12),
+      plot.caption = element_text(colour = "grey30", size = 10, hjust = 0)
+    )
+  )
+
+# Make the figure interactive
+girafe(
+  ggobj = p_all,
+  width_svg = 10,
+  height_svg = 14,
+  options = list(
+    opts_hover(css = "stroke:black;stroke-width:2pt;"),
+    opts_tooltip(
+      css = "background:white;color:black;padding:6px;border:1px solid #888;border-radius:4px;font-size:13px;"
+    )
+  )
+)
+```
+
+### Exporting a static version
+
+The interactive chart is useful for exploring the data in the HTML report. However, the hover functionality is not preserved when the graph is exported as an image.
+
+We therefore also save a static version for use in presentations and social media.
+
+```{r}
+#| label: eu-static-export
+
+# Save a static version of the chart
+ggsave(
+  filename = "labour_market_comparison.png",
+  plot = p_all,
+  width = 10,
+  height = 14,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+### Limitations and interpretation
+
+The extended version adds a European benchmark and interactive exploration, though a few limitations apply.
+
+- **Different age groups:** employment covers ages 15–64 and unemployment covers ages 15–74. The definitions are the same for Italy and the EU-27.
+- **The EU-27 aggregate** is not a fully independent benchmark, because it includes Italy.
+- **The October 2022 reference line** gives time context for the change of government. It does not show a causal effect.
+- **The change panel** compares two quarters only, so it does not show what happened in between.
+- **The y-axes of the line panels** do not start at zero, to make changes visible. The bars in the third panel do start at zero.
+- **Interactive tooltips** work only in the HTML output and are lost in static image exports.
+
+Overall, this version adds international comparison and context while keeping each panel simple.
+
+## 4b. Simplified version
+
+The simplified version keeps one message and removes everything else.
+
+- One panel with one indicator, so the reader sees one story.
+- Only two labelled points: September 2022 (just before the government took office) and the latest month.
+- The title states the change between these two points, so the reader does not have to read it from the axis.
+- The same dashed line, the same colour and the same 10-point y-axis range as in the base version.
+
+To show the unemployment rate instead, change the first line of the next chunk.
+
+### Preparing the graph
+
+```{r}
+#| label: simple-preparation
+
+# Choose the indicator (change this line to show unemployment)
+simple_indicator <- "Employment rate (15–64)"
+
+# Data and y-axis range for this indicator (same range as in the base version)
+simple_data <- labour |> filter(indicator == simple_indicator)
+simple_ylim <- y_limits |> filter(indicator == simple_indicator) |> pull(value)
+
+# Two key points: September 2022 and the latest month
+# hjust and vjust move each label away from the line
+key_points <- bind_rows(
+  simple_data |> filter(format(date, "%Y-%m") == "2022-09"),
+  simple_data |> slice_max(date, n = 1)
+) |>
+  mutate(
+    label = paste0(format(date, "%b %Y"), "\n", sprintf("%.1f%%", value)),
+    label_hjust = c(1.1, -0.15),
+    label_vjust = c(-0.4, 0.5)
+  )
+
+# Change between the two points, in percentage points
+simple_change <- diff(key_points$value)
+```
+
+### Creating the graph
+
+```{r}
+#| label: fig-simple
+#| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026). Seasonally adjusted. The y-axis does not start at zero. The chart shows a change over time, not its cause."
+#| fig-alt: "Line chart of Italy's monthly, seasonally adjusted employment rate from January 2018 to December 2025. The rate fell in 2020 and increased afterwards. Two labelled points mark September 2022, just before the Meloni government took office, and the latest month. A dashed vertical line marks 22 October 2022."
+#| fig-width: 9
+#| fig-height: 5
+
+ggplot(simple_data, aes(x = date, y = value)) +
+
+  # Mark the start of the Meloni government
+  geom_vline(
+    xintercept = gov_start,
+    linetype = "dashed",
+    colour = "grey45"
+  ) +
+
+  # Name the dashed line directly in the chart
+  annotate(
+    "text",
+    x = gov_start,
+    y = simple_ylim[1],
+    label = "Meloni government\ntakes office (22 Oct 2022)",
+    hjust = 1.05,
+    vjust = -0.5,
+    size = 3.8,
+    lineheight = 0.9,
+    colour = "grey30"
+  ) +
+
+  # Draw the monthly trend
+  geom_line(colour = pal[[simple_indicator]], linewidth = 1) +
+
+  # Highlight the two key points
+  geom_point(
+    data = key_points,
+    colour = pal[[simple_indicator]],
+    size = 3
+  ) +
+
+  # Label the two key points
+  geom_text(
+    data = key_points,
+    aes(label = label, hjust = label_hjust, vjust = label_vjust),
+    colour = pal[[simple_indicator]],
+    fontface = "bold",
+    size = 4,
+    lineheight = 0.9
+  ) +
+
+  scale_x_date(
+    breaks = year_breaks,
+    date_labels = "%Y",
+    expand = expansion(mult = c(0.01, 0.12))
+  ) +
+
+  scale_y_continuous(
+    labels = function(x) paste0(x, "%"),
+    breaks = scales::breaks_width(2)
+  ) +
+
+  # Keep the same 10-point range as in the base version
+  coord_cartesian(ylim = simple_ylim) +
+
+  # The title states the message
+  labs(
+    title = sprintf(
+      "%s in Italy: %+.1f pp since September 2022",
+      simple_indicator,
+      simple_change
+    ),
+    subtitle = "Monthly, seasonally adjusted. Dashed line: start of the Meloni government.",
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 13) +
+
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 11, colour = "grey30"),
+    plot.title.position = "plot"
+  )
+```
+
+## 4c. Adding complexity: who benefits?
+
+Our ISTAT files also contain breakdowns by sex and age group. Adding them shows what the aggregate rates hide: a persistent gender gap in employment and a much higher unemployment rate for young people.
+
+```{r}
+#| label: fig-rich
+#| fig-cap: "Monthly, seasonally adjusted. Note: both panels cover the same range in percentage points, so equal distances mean equal changes. The y-axes do not start at zero. Source: ISTAT."
+#| fig-alt: "Two line charts, January 2018 to December 2025, showing that aggregate rates hide large differences between groups. Top: the employment rate (age 15-64) of men rose from 67.0% to 71.1% and that of women from 49.3% to 54.0%, so the gender gap stayed at about 17 percentage points. Bottom: youth unemployment (age 15-24) fell from about 32% to 19.9%, far above the overall rate, which fell from 11.0% to 5.7%. A dashed vertical line marks October 2022."
+#| fig-width: 9
+#| fig-height: 7
+
+# Read a whole ISTAT file, keeping sex and age
+read_all <- function(file) {
+  read_csv(file, show_col_types = FALSE) |>
+    transmute(
+      date = as.Date(paste0(TIME_PERIOD, "-01")),
+      sex = SEX,
+      age = AGE,
+      value = Observation
+    )
+}
+
+rich <- bind_rows(
+
+  # Employment rate 15-64 by sex
+  read_all(file_emp) |>
+    filter(age == "Y15-64", sex %in% c(1, 2)) |>
+    mutate(
+      panel = "Employment rate (15–64), by sex",
+      group = ifelse(sex == 1, "Men", "Women")
+    ),
+
+  # Unemployment rate: all (15-74) vs. youth (15-24)
+  read_all(file_unemp) |>
+    filter(sex == 9, age %in% c("Y15-74", "Y15-24")) |>
+    mutate(
+      panel = "Unemployment rate, total vs. youth",
+      group = ifelse(age == "Y15-24", "Youth 15–24", "All 15–74")
+    )
+) |>
+  filter(date >= start_date, date <= end_date) |>
+  mutate(panel = factor(panel, levels = unique(panel)))
+
+stopifnot(!anyNA(rich$value))
+
+rich_last <- rich |>
+  group_by(panel, group) |>
+  slice_max(date, n = 1) |>
+  ungroup()
+
+# Same span (in percentage points) in both panels,
+# so one point has the same height everywhere
+panel_limits <- rich |>
+  group_by(panel) |>
+  summarise(
+    low = floor(min(value) / 5) * 5,
+    high = ceiling(max(value) / 5) * 5
+  )
+
+span <- max(panel_limits$high - panel_limits$low)
+
+panel_limits <- panel_limits |>
+  mutate(high = low + span) |>
+  pivot_longer(c(low, high), values_to = "value") |>
+  mutate(date = start_date)
+
+# Colours: the total is a grey benchmark, the groups get colour
+pal_rich <- c(
+  "Men"         = "#0072B2",
+  "Women"       = "#CC79A7",
+  "All 15–74"   = "#5A5A5A",
+  "Youth 15–24" = "#D55E00"
+)
+
+ggplot(rich, aes(x = date, y = value, colour = group)) +
+
+  # Set the y-axis range of each panel
+  geom_blank(
+    data = panel_limits,
+    aes(x = date, y = value),
+    inherit.aes = FALSE
+  ) +
+
+  geom_vline(xintercept = gov_start, linetype = "dashed", colour = "grey45") +
+
+  geom_line(linewidth = 0.9) +
+  geom_point(data = rich_last, size = 2) +
+
+  # Direct labels replace the legend
+  geom_text(
+    data = rich_last,
+    aes(label = sprintf("%s  %.1f%%", group, value)),
+    hjust = -0.1,
+    size = 3.8,
+    fontface = "bold"
+  ) +
+
+  facet_wrap(~ panel, ncol = 1, scales = "free_y") +
+
+  scale_colour_manual(values = pal_rich, guide = "none") +
+  scale_x_date(
+    breaks = year_breaks,
+    date_labels = "%Y",
+    expand = expansion(mult = c(0.01, 0.25))
+  ) +
+  scale_y_continuous(labels = function(x) paste0(x, "%")) +
+
+  labs(
+    title = "Behind the averages: a stable gender gap and high youth unemployment",
+    subtitle = paste0(
+      "Monthly, seasonally adjusted rates. Both panels span ", span,
+      " percentage points.\nDashed line: start of the Meloni government (22 October 2022)."
+    ),
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 13) +
+  theme(
+    strip.text = element_text(face = "bold", hjust = 0, size = 13),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    plot.title = element_text(face = "bold", size = 16),
+    plot.subtitle = element_text(size = 11, colour = "grey30"),
+    plot.title.position = "plot"
+  )
+```
+
+**What we gain:** the gender gap in employment was about 17.7 percentage points in January 2018 and still 17.1 points in December 2025. Youth unemployment fell sharply, from 32.3% in January 2021 to 22.6% in October 2022, but only to 19.9% by December 2025. The same before/after pattern holds for young people.
+
+**What we lose:** the chart is busier, with four lines instead of two. To keep the comparison fair, both panels use the same range, so the smaller movements (for example the overall unemployment rate) look flatter. The y-axes do not start at zero, which we flag in the caption.
 
 ## 5. Grammar of Graphics
 
@@ -401,5 +1140,7 @@ There can be a tension between minimizing visual elements and making charts acce
 
 ## Sources
 
+- Fratelli d'Italia, Instagram post (March 2026), https://www.instagram.com/p/DWjGWFpjAe2/?img_index=4
 - ISTAT, IstatData: dataflows 150_872 (employment rate) and 151_874 (unemployment rate), https://esploradati.istat.it
 - Pagella Politica, https://pagellapolitica.it/articoli/governo-risultati-economia-fratelli-ditalia
+- ISTAT (2018). Employment and unemployment – Provisional estimates (October 2018). Istituto Nazionale di Statistica. Available: https://www.istat.it/wp-content/uploads/2018/11/Employment_and_unemployment_201810.pdf (accessed on 01/12/2026).
