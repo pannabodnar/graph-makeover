@@ -685,5 +685,6 @@ There can be a tension between minimizing visual elements and making charts acce
 
 ## Sources
 
+- Fratelli d'Italia, Instagram post (March 2026), https://www.instagram.com/p/DWjGWFpjAe2/?img_index=4
 - ISTAT, IstatData: dataflows 150_872 (employment rate) and 151_874 (unemployment rate), https://esploradati.istat.it
 - Pagella Politica, https://pagellapolitica.it/articoli/governo-risultati-economia-fratelli-ditalia
