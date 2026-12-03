@@ -1,0 +1,1316 @@
+---
+title: "Italy's Labour Market Dashboard"
+subtitle: "Employment and unemployment in Italy compared with the EU-27"
+lang: en
+format:
+  dashboard:
+    theme: flatly
+    orientation: rows
+    scrolling: true #allows to scroll
+    include-in-header:
+      text: |
+        <style>
+          body { font-size: 16px; color: #1a1a1a; }
+
+          /* Navigation bar in the course blue (white text) */
+          .navbar { background-color: #114b23 !important; }
+          .navbar .navbar-brand, .navbar .nav-link { color: #ffffff !important; }
+
+          /* Cards */
+          .card { border-radius: 8px; }
+          .card-header { font-weight: 700; font-size: 1.05rem; background: #ffffff;
+                         border-bottom: 3px solid #336699; }
+
+          /* Inputs and keyboard focus */
+          .shiny-input-container label.control-label { font-weight: 700; }
+          :focus-visible { outline: 3px solid #1a1a1a; outline-offset: 2px; }
+
+          /* Respect the user's motion settings */
+          @media (prefers-reduced-motion: reduce) {
+            * { transition: none !important; animation: none !important; }
+          }
+        </style>
+server: shiny
+---
+
+```{r}
+#| context: setup
+#| include: false
+
+library(shiny)
+library(readr)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(eurostat)
+library(sf)
+library(ggiraph)   # interactive ggplot
+library(patchwork) # combine several plots into one figure
+library(ggrepel)   # labels that do not overlap
+
+
+
+# settings
+
+#upload files
+file_emp <- "Employment rate - monthly data (IT1,150_872_DF_DCCV_TAXOCCUMENS1_1,1.0).csv"
+file_unemp <- "Unemployment rate - monthly data (IT1,151_874_DF_DCCV_TAXDISOCCUMENS1_1,1.0).csv"
+
+start_date <- as.Date("2018-01-01")
+end_date <- as.Date("2025-12-01")
+
+#date when the Meloni government took office
+gov_start <- as.Date("2022-10-22")
+
+#names of the two indicators
+ind_names <- c(
+  employment = "Employment rate (15–64)",
+  unemployment = "Unemployment rate (15–74)"
+)
+short_names <- c(employment = "employment rate", unemployment = "unemployment rate")
+ages <- c(employment = "15–64", unemployment = "15–74")
+panel_titles <- c(employment = "Employment rate", unemployment = "Unemployment rate")
+panel_subtitles <- c(
+  employment = "% of population aged 15–64",
+  unemployment = "% of labour force aged 15–74"
+)
+
+# Choices used in the filters
+indicator_choices <- c(
+  "Both indicators" = "both",
+  "Employment rate (15–64)" = "employment",
+  "Unemployment rate (15–74)" = "unemployment"
+)
+area_choices <- c(
+  "Italy and EU-27" = "both",
+  "Italy only" = "Italy",
+  "EU-27 only" = "EU-27"
+)
+
+# Turn a filter choice into the values to keep
+pick_areas <- function(x) if (x == "both") c("Italy", "EU-27") else x
+pick_inds <- function(x) if (x == "both") unname(ind_names) else ind_names[[x]]
+
+# colours
+pal <- c(
+  "Employment rate (15–64)" = "#0072B2",
+  "Unemployment rate (15–74)" = "#D55E00"
+)
+country_colours <- c("Italy" = "#0072B2", "EU-27" = "#5A5A5A")
+country_widths <- c("Italy" = 1.1, "EU-27" = 0.8)
+pal_rich <- c(
+  "Men"         = "#0072B2",
+  "Women"       = "#CC79A7",
+  "All 15–74"   = "#5A5A5A",
+  "Youth 15–24" = "#D55E00"
+)
+
+wrap_text <- function(x, width = 90) paste(strwrap(x, width), collapse = "\n")
+
+# The Meloni date as a one-row table, empty if it is hidden or outside the dates
+event_rows <- function(dates, show) {
+  tibble(date = gov_start) |>
+    filter(show, date >= min(dates), date <= max(dates))
+}
+
+quarter_name <- function(d) paste(format(d, "%Y"), quarters(d))
+
+
+# ISTAT monthly data
+
+read_all <- function(file) {
+  read_csv(file, show_col_types = FALSE) |>
+    transmute(
+      date = as.Date(paste0(TIME_PERIOD, "-01")),
+      sex = SEX,
+      age = AGE,
+      value = Observation
+    )
+}
+
+istat_emp <- read_all(file_emp)
+istat_unemp <- read_all(file_unemp)
+
+labour <- bind_rows(
+  istat_emp |>
+    filter(sex == 9, age == "Y15-64") |>
+    mutate(indicator = ind_names[["employment"]]),
+  istat_unemp |>
+    filter(sex == 9, age == "Y15-74") |>
+    mutate(indicator = ind_names[["unemployment"]])
+) |>
+  filter(date >= start_date, date <= end_date) |>
+  mutate(
+    indicator = factor(indicator, levels = ind_names),
+    year = as.integer(format(date, "%Y"))
+  )
+
+# Y-axis range of each panel (10 percentage points)
+y_limits <- tibble(
+  indicator = factor(
+    c(rep(ind_names[["employment"]], 2), rep(ind_names[["unemployment"]], 2)),
+    levels = ind_names
+  ),
+  value = c(54, 64, 4, 14)
+)
+
+# Small break symbol on the y-axis of each panel (x is added in the plot)
+axis_break <- tibble(
+  indicator = factor(rep(ind_names, each = 2), levels = ind_names),
+  y = c(54.3, 54.8, 4.3, 4.8),
+  yend = c(54.8, 55.3, 4.8, 5.3)
+)
+
+
+
+# ISTAT data for "who benefits" 
+
+rich <- bind_rows(
+  # Employment rate 15-64 by sex
+  istat_emp |>
+    filter(age == "Y15-64", sex %in% c(1, 2)) |>
+    mutate(
+      panel = "Employment rate (15–64), by sex",
+      group = ifelse(sex == 1, "Men", "Women")
+    ),
+  # Unemployment rate: all (15-74) vs. youth (15-24)
+  istat_unemp |>
+    filter(sex == 9, age %in% c("Y15-74", "Y15-24")) |>
+    mutate(
+      panel = "Unemployment rate, total vs. youth",
+      group = ifelse(age == "Y15-24", "Youth 15–24", "All 15–74")
+    )
+) |>
+  filter(date >= start_date, date <= end_date) |>
+  mutate(
+    panel = factor(panel, levels = unique(panel)),
+    year = as.integer(format(date, "%Y"))
+  )
+
+# Same span (in percentage points) in both panels
+panel_limits <- rich |>
+  group_by(panel) |>
+  summarise(
+    low = floor(min(value) / 5) * 5,
+    high = ceiling(max(value) / 5) * 5
+  )
+
+span <- max(panel_limits$high - panel_limits$low)
+
+panel_limits <- panel_limits |>
+  mutate(high = low + span) |>
+  pivot_longer(c(low, high), values_to = "value")
+
+
+#Eurostat quarterly data: Italy vs EU-27
+
+emp_eu <- get_eurostat(
+  "lfsi_emp_q",
+  filters = list(
+    indic_em = "EMP_LFS",
+    sex = "T",
+    age = "Y15-64",
+    unit = "PC_POP",
+    s_adj = "SA",
+    geo = c("IT", "EU27_2020")
+  ),
+  time_format = "date"
+) |>
+  mutate(indicator = ind_names[["employment"]])
+
+unemp_eu <- get_eurostat(
+  "une_rt_q",
+  filters = list(
+    sex = "T",
+    age = "Y15-74",
+    unit = "PC_ACT",
+    s_adj = "SA",
+    geo = c("IT", "EU27_2020")
+  ),
+  time_format = "date"
+) |>
+  mutate(indicator = ind_names[["unemployment"]])
+
+comparison <- bind_rows(emp_eu, unemp_eu) |>
+  transmute(
+    date = as.Date(time),
+    country = ifelse(geo == "IT", "Italy", "EU-27"),
+    indicator = indicator,
+    value = values
+  ) |>
+  filter(date >= as.Date("2018-01-01"), date <= as.Date("2025-12-31")) |>
+  mutate(
+    year = as.integer(format(date, "%Y")),
+    # Text shown when hovering over a point
+    tooltip = paste0(
+      country, "\n", indicator, "\n",
+      quarter_name(date), ": ", sprintf("%.1f%%", value)
+    )
+  )
+
+# Change in percentage points between the first and the last quarter shown
+get_changes <- function(d) {
+  start <- min(d$date)
+  d |>
+    group_by(indicator, country) |>
+    arrange(date, .by_group = TRUE) |>
+    summarise(change = last(value) - first(value), .groups = "drop") |>
+    mutate(
+      name = ifelse(indicator == ind_names[["employment"]], "employment rate", "unemployment rate"),
+      tooltip = paste0(
+        country, "\n", indicator, "\n",
+        "Change since ", quarter_name(start), ": ", sprintf("%+.1f pp", change)
+      )
+    )
+}
+
+# One common theme for the panels
+chart_theme <- theme_minimal(base_size = 13) +
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.major.y = element_line(colour = "grey88"),
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(colour = "grey30", size = 11),
+    plot.title.position = "plot",
+    strip.text = element_text(face = "bold", hjust = 0, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    plot.margin = margin(t = 10, r = 10, b = 30, l = 10)
+  )
+
+# One line panel (key is "employment" or "unemployment")
+make_line_panel <- function(d, key, first_panel, show_event) {
+
+  d <- d |> filter(indicator == ind_names[[key]])
+
+  # Last observation of each country, used for the direct labels
+  last_labels <- d |>
+    filter(date == max(date)) |>
+    mutate(label = paste0(country, " ", sprintf("%.1f%%", value)))
+
+  # Meloni line
+  events <- event_rows(d$date, show_event)
+  event_labels <- events |>
+    filter(first_panel) |>
+    mutate(label = "Meloni government\ntakes office\n(22 Oct 2022)")
+
+  ggplot(d, aes(x = date, y = value, colour = country, group = country)) +
+    geom_vline(
+      data = events,
+      aes(xintercept = date),
+      linetype = "dotted",
+      colour = "grey40",
+      inherit.aes = FALSE
+    ) +
+    geom_text(
+      data = event_labels,
+      aes(x = date + 25, y = -Inf, label = label),
+      hjust = 0,
+      vjust = -0.3,
+      size = 3.6,
+      lineheight = 0.9,
+      colour = "grey30",
+      inherit.aes = FALSE
+    ) +
+    geom_line(aes(linewidth = country)) +
+    geom_point_interactive(
+      aes(tooltip = tooltip, data_id = paste(country, date)),
+      size = 1.5
+    ) +
+    geom_text_repel(
+      data = last_labels,
+      aes(label = label),
+      direction = "y",
+      hjust = 0,
+      nudge_x = 100,
+      segment.colour = NA,
+      fontface = "bold",
+      size = 4
+    ) +
+    scale_colour_manual(values = country_colours) +
+    scale_linewidth_manual(values = country_widths) +
+    scale_x_date(
+      date_breaks = "1 year",
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.01, 0.14))
+    ) +
+    scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      expand = expansion(mult = c(0.15, 0.08))
+    ) +
+    coord_cartesian(clip = "off") +
+    # Axis break symbol: the y-axis does not start at zero
+    annotate(
+      "text", x = -Inf, y = -Inf, label = "//",
+      hjust = 0.5, vjust = -0.3, fontface = "bold", size = 5, colour = "grey30"
+    ) +
+    labs(title = panel_titles[[key]], subtitle = panel_subtitles[[key]]) +
+    chart_theme
+}
+
+# Panel with the change since the first quarter shown
+make_change_panel <- function(changes, start) {
+  ggplot(changes, aes(x = country, y = change, fill = country)) +
+    geom_hline(yintercept = 0, colour = "grey30") +
+    geom_col_interactive(
+      aes(tooltip = tooltip, data_id = paste(indicator, country)),
+      width = 0.6
+    ) +
+    geom_text(
+      aes(
+        label = sprintf("%+.1f pp", change),
+        vjust = ifelse(change >= 0, -0.4, 1.3)
+      ),
+      fontface = "bold",
+      size = 4.2
+    ) +
+    facet_wrap(~ indicator) +
+    scale_fill_manual(values = country_colours) +
+    scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
+    labs(
+      title = paste("Change since", quarter_name(start)),
+      subtitle = "Percentage points. Employment: higher is better. Unemployment: lower is better."
+    ) +
+    chart_theme
+}
+
+
+#Regional data 
+
+italy_regions <- get_eurostat_geospatial(
+  output_class = "sf",
+  resolution = "10",
+  nuts_level = "2",
+  year = "2024",
+  crs = "3035"
+) |>
+  filter(CNTR_CODE == "IT")
+
+italian_nuts_codes <- unique(italy_regions$NUTS_ID)
+region_names <- sort(italy_regions$NAME_LATN)
+
+regional_unemp <- get_eurostat(
+  "lfst_r_lfu3rt",
+  filters = list(
+    freq = "A",
+    geo = italian_nuts_codes,
+    unit = "PC",
+    isced11 = "TOTAL",
+    sex = "T",
+    age = "Y15-74"
+  ),
+  time_format = "date"
+) |>
+  mutate(indicator_id = "unemployment")
+
+regional_emp <- get_eurostat(
+  "lfst_r_lfe2emprtn",
+  filters = list(
+    geo = italian_nuts_codes,
+    unit = "PC",
+    isced11 = "TOTAL",   # all education levels together
+    citizen = "TOTAL",   # all citizenships together
+    sex = "T",
+    age = "Y15-64"
+  ),
+  time_format = "date"
+) |>
+  mutate(indicator_id = "employment")
+
+regional_data <- bind_rows(regional_unemp, regional_emp) |>
+  transmute(
+    geo = geo,
+    year = as.integer(format(time, "%Y")),
+    indicator_id = indicator_id,
+    rate = values
+  ) |>
+  filter(year >= 2018, year <= 2025, !is.na(rate))
+
+regional_years <- sort(unique(regional_data$year))
+```
+
+# Monthly trends
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "base_indicator",
+  label = "Indicator",
+  choices = indicator_choices,
+  selected = "both"
+)
+
+sliderInput(
+  inputId = "base_period",
+  label = "Time period",
+  min = 2018,
+  max = 2025,
+  value = c(2018, 2025),
+  step = 1,
+  sep = ""
+)
+
+checkboxInput(
+  inputId = "base_meloni",
+  label = "Show the Meloni government line",
+  value = TRUE
+)
+```
+
+## Row
+
+```{r}
+#| title: "Employment and unemployment in Italy, monthly (ISTAT)"
+#| echo: false
+
+plotOutput("base_plot", height = "auto")
+```
+
+# Italy vs EU-27
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "eu_areas",
+  label = "Areas shown",
+  choices = area_choices,
+  selected = "both"
+)
+
+radioButtons(
+  inputId = "eu_indicator",
+  label = "Indicator",
+  choices = indicator_choices,
+  selected = "both"
+)
+
+sliderInput(
+  inputId = "eu_period",
+  label = "Time period",
+  min = 2018,
+  max = 2025,
+  value = c(2018, 2025),
+  step = 1,
+  sep = ""
+)
+
+checkboxInput(
+  inputId = "eu_meloni",
+  label = "Show the Meloni government line",
+  value = TRUE
+)
+```
+
+## Row
+
+```{r}
+#| title: "Italy and the EU-27 (hover over the points for exact values)"
+#| echo: false
+
+girafeOutput("eu_plot")
+```
+
+# Simplified
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "simple_indicator",
+  label = "Indicator",
+  choices = c(
+    "Employment rate (15–64)" = "employment",
+    "Unemployment rate (15–74)" = "unemployment"
+  ),
+  selected = "employment"
+)
+
+sliderInput(
+  inputId = "simple_months",
+  label = "Compare these two months",
+  min = start_date,
+  max = end_date,
+  value = c(as.Date("2022-09-01"), end_date),
+  step = 31,
+  timeFormat = "%b %Y"
+)
+
+checkboxInput(
+  inputId = "simple_meloni",
+  label = "Show the Meloni government line",
+  value = TRUE
+)
+```
+
+## Row
+
+```{r}
+#| title: "One indicator, one message"
+#| echo: false
+
+plotOutput("simple_plot", height = "480px")
+```
+
+# Who benefits?
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "rich_panel",
+  label = "Panels shown",
+  choices = c(
+    "Both panels" = "both",
+    "Employment by sex" = "emp",
+    "Unemployment: total vs youth" = "unemp"
+  ),
+  selected = "both"
+)
+
+sliderInput(
+  inputId = "rich_period",
+  label = "Time period",
+  min = 2018,
+  max = 2025,
+  value = c(2018, 2025),
+  step = 1,
+  sep = ""
+)
+
+checkboxInput(
+  inputId = "rich_meloni",
+  label = "Show the Meloni government line",
+  value = TRUE
+)
+```
+
+## Row
+
+```{r}
+#| title: "Behind the averages: sex and youth"
+#| echo: false
+
+plotOutput("rich_plot", height = "auto")
+```
+
+# Regions
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "map_indicator",
+  label = "Indicator",
+  choices = c(
+    "Unemployment rate (15–74)" = "unemployment",
+    "Employment rate (15–64)" = "employment"
+  ),
+  selected = "unemployment"
+)
+
+selectInput(
+  inputId = "map_year",
+  label = "Year",
+  choices = as.character(regional_years),
+  selected = as.character(max(regional_years))
+)
+
+selectInput(
+  inputId = "map_regions",
+  label = "Regions",
+  choices = region_names,
+  selected = region_names,
+  multiple = TRUE
+)
+
+actionButton("map_all", "Select all")
+actionButton("map_none", "Clear")
+```
+
+## Row
+
+```{r}
+#| title: "Regional map (NUTS 2)"
+#| echo: false
+
+plotOutput("regional_map", height = "650px")
+```
+
+## Row
+
+```{r}
+#| title: "Ranking of regions"
+#| echo: false
+
+tableOutput("regional_table")
+```
+
+# Data
+
+## {.sidebar}
+
+```{r}
+#| echo: false
+
+radioButtons(
+  inputId = "data_areas",
+  label = "Areas shown",
+  choices = area_choices,
+  selected = "both"
+)
+
+radioButtons(
+  inputId = "data_indicator",
+  label = "Indicator",
+  choices = indicator_choices,
+  selected = "both"
+)
+
+sliderInput(
+  inputId = "data_period",
+  label = "Time period",
+  min = 2018,
+  max = 2025,
+  value = c(2018, 2025),
+  step = 1,
+  sep = ""
+)
+
+downloadButton(
+  outputId = "download_data",
+  label = "Download data (CSV)"
+)
+```
+
+## Row
+
+```{r}
+#| title: "Quarterly data (Eurostat)"
+#| echo: false
+
+tableOutput("data_table")
+```
+
+```{r}
+#| context: server
+#| include: false
+
+base_data <- reactive({
+  d <- labour |>
+    filter(year >= input$base_period[1], year <= input$base_period[2])
+
+  if (input$base_indicator != "both") {
+    d <- d |> filter(indicator == ind_names[[input$base_indicator]])
+  }
+
+  d
+})
+
+output$base_plot <- renderPlot({
+
+  d <- base_data()
+  x_min <- min(d$date)
+  shown <- unique(as.character(d$indicator))
+
+  # Y-axis range and break symbol of the shown panels
+  limits <- y_limits |>
+    filter(indicator %in% shown) |>
+    mutate(date = x_min)
+
+  breaks_df <- axis_break |>
+    filter(indicator %in% shown) |>
+    mutate(x = x_min - 50, xend = x_min - 10)
+
+  # Key points: first value, 2020 low of employment (if 2020 is shown), latest value
+  first_pts <- d |>
+    group_by(indicator) |>
+    slice_min(date, n = 1) |>
+    ungroup() |>
+    mutate(type = "first")
+
+  low_pts <- d |>
+    filter(
+      indicator == ind_names[["employment"]],
+      format(date, "%Y") == "2020"
+    ) |>
+    slice_min(value, n = 1) |>
+    mutate(type = "low")
+
+  last_pts <- d |>
+    group_by(indicator) |>
+    slice_max(date, n = 1) |>
+    ungroup() |>
+    mutate(type = "last")
+
+  key_points <- bind_rows(first_pts, low_pts, last_pts) |>
+    mutate(
+      label_hjust = case_when(
+        type == "first" ~ 0,
+        type == "low" ~ 0.5,
+        TRUE ~ -0.2
+      ),
+      label_vjust = case_when(
+        type == "first" & indicator == ind_names[["employment"]] ~ 1.8,
+        type == "low" ~ 1.8,
+        type == "first" ~ -0.8,
+        TRUE ~ 0.5
+      )
+    )
+
+  # Meloni line and its name (the name is in the employment panel)
+  events <- event_rows(d$date, input$base_meloni)
+
+  gov_labels <- events |>
+    mutate(
+      indicator = factor(ind_names[["employment"]], levels = ind_names),
+      value = 63.6,
+      label = "Meloni government\n(Oct 2022)"
+    ) |>
+    filter(indicator %in% shown)
+
+  # Title with the change over the period shown
+  changes <- d |>
+    group_by(indicator) |>
+    arrange(date, .by_group = TRUE) |>
+    summarise(change = last(value) - first(value))
+
+  change_text <- paste0(
+    short_names[match(as.character(changes$indicator), ind_names)],
+    " ",
+    sprintf("%+.1f pp", changes$change),
+    collapse = ", "
+  )
+
+  # Year labels in the middle of each year, light ticks at the start of each year
+  years <- input$base_period[1]:input$base_period[2]
+  year_mid <- as.Date(paste0(years, "-07-01"))
+  year_starts <- as.Date(paste0(c(years, max(years) + 1), "-01-01"))
+
+  ggplot(d, aes(x = date, y = value, colour = indicator)) +
+
+    # Set the y-axis range
+    geom_blank(data = limits) +
+
+    geom_vline(
+      data = events,
+      aes(xintercept = date),
+      linetype = "dashed",
+      colour = "grey45",
+      inherit.aes = FALSE
+    ) +
+    geom_text(
+      data = gov_labels,
+      aes(label = label),
+      colour = "grey30",
+      hjust = 1.05,
+      vjust = 1,
+      size = 3.5,
+      lineheight = 0.9
+    ) +
+
+    # Monthly trends
+    geom_line(linewidth = 0.9) +
+
+    # Key points and their values
+    geom_point(data = key_points, size = 2) +
+    geom_text(
+      data = key_points,
+      aes(
+        label = sprintf("%.1f%%", value),
+        hjust = label_hjust,
+        vjust = label_vjust
+      ),
+      size = 3.5,
+      show.legend = FALSE
+    ) +
+
+    # Break symbol on the y-axis
+    geom_segment(
+      data = breaks_df,
+      aes(x = x, xend = xend, y = y, yend = yend),
+      colour = "grey40",
+      linewidth = 0.5,
+      inherit.aes = FALSE
+    ) +
+
+    facet_wrap(~ indicator, ncol = 1, scales = "free_y") +
+
+    scale_colour_manual(values = pal, guide = "none") +
+    scale_x_date(
+      breaks = year_mid,
+      minor_breaks = year_starts,
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.01, 0.08))
+    ) +
+    scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      breaks = scales::breaks_width(4)
+    ) +
+    coord_cartesian(clip = "off") +
+
+    labs(
+      title = wrap_text(
+        paste0(
+          "Change from ", format(x_min, "%b %Y"), " to ",
+          format(max(d$date), "%b %Y"), ": ", change_text
+        ),
+        80
+      ),
+      subtitle = "Monthly, seasonally adjusted rates. Dots show the first value, the 2020 low of employment and the latest value.\nDashed line: start of the Meloni government (22 October 2022).",
+      caption = wrap_text(
+        "Source: ISTAT, Labour force survey, monthly data (IstatData, edition 29 Oct 2026). Note: employment rate refers to ages 15–64; unemployment rate refers to ages 15–74. The y-axes do not start at zero (see the breaks on the axes).",
+        110
+      ),
+      x = NULL,
+      y = NULL
+    ) +
+
+    theme_minimal(base_size = 13) +
+    theme(
+      strip.text = element_text(face = "bold", hjust = 0, size = 13),
+      panel.grid.major.y = element_line(colour = "grey93", linewidth = 0.3),
+      panel.grid.minor.y = element_blank(),
+      panel.grid.major.x = element_blank(),
+      panel.grid.minor.x = element_line(colour = "grey90", linewidth = 0.3),
+      panel.spacing.y = unit(2, "lines"),
+      plot.title = element_text(face = "bold", size = 16),
+      plot.subtitle = element_text(size = 11, colour = "grey30"),
+      plot.caption = element_text(size = 10, colour = "grey30", hjust = 0),
+      plot.title.position = "plot",
+      plot.caption.position = "plot"
+    )
+
+}, height = function() if (input$base_indicator == "both") 720 else 420,
+alt = "Line charts of Italy's monthly, seasonally adjusted employment and unemployment rates from ISTAT. Labelled points show the first value, the 2020 low of the employment rate and the latest value. A dashed vertical line marks 22 October 2022, when the Meloni government took office.")
+
+
+
+# Italy vs EU-27 (interactive)
+
+eu_plot_obj <- reactive({
+
+  d <- comparison |>
+    filter(
+      year >= input$eu_period[1],
+      year <= input$eu_period[2],
+      country %in% pick_areas(input$eu_areas),
+      indicator %in% pick_inds(input$eu_indicator)
+    )
+
+  keys <- if (input$eu_indicator == "both") names(ind_names) else input$eu_indicator
+  start <- min(d$date)
+  changes <- get_changes(d)
+
+  sentences <- changes |>
+    group_by(name) |>
+    summarise(
+      text = paste0(sprintf("%+.1f pp in %s", change, country), collapse = " and "),
+      .groups = "drop"
+    ) |>
+    mutate(s = paste0("the ", name, " changed by ", text))
+
+  title <- paste0(
+    "Since ", quarter_name(start), ", ",
+    paste(sentences$s, collapse = ", and "), "."
+  )
+
+  # Line panels first, change panel at the bottom
+  panels <- lapply(seq_along(keys), function(i) {
+    make_line_panel(d, keys[i], first_panel = (i == 1), show_event = input$eu_meloni)
+  })
+
+  wrap_plots(
+    c(panels, list(make_change_panel(changes, start))),
+    ncol = 1,
+    heights = c(rep(3, length(keys)), 2.5)
+  ) +
+    plot_annotation(
+      title = paste(strwrap(title, width = 65), collapse = "\n"),
+      subtitle = paste0(
+        paste(pick_areas(input$eu_areas), collapse = " and "),
+        ": labour-market trends, ", input$eu_period[1], "–", input$eu_period[2]
+      ),
+      caption = paste0(
+        "Source: Eurostat (lfsi_emp_q, une_rt_q), quarterly, seasonally adjusted. ",
+        "Dotted line: 22 October 2022.\n",
+        "The y-axes of the line panels do not start at zero. ",
+        "The EU-27 includes Italy. The chart shows changes, not causes."
+      ),
+      theme = theme(
+        plot.title = element_text(face = "bold", size = 17),
+        plot.subtitle = element_text(colour = "grey30", size = 12),
+        plot.caption = element_text(colour = "grey30", size = 10, hjust = 0)
+      )
+    )
+})
+
+output$eu_plot <- renderGirafe({
+
+  girafe(
+    ggobj = eu_plot_obj(),
+    width_svg = 10,
+    height_svg = if (input$eu_indicator == "both") 14 else 10,
+    options = list(
+      opts_hover(css = "stroke:black;stroke-width:2pt;"),
+      opts_tooltip(
+        css = "background:white;color:black;padding:6px;border:1px solid #888;border-radius:4px;font-size:13px;"
+      )
+    )
+  )
+
+})
+
+
+
+# Simplified chart (one indicator, two months)
+
+output$simple_plot <- renderPlot({
+
+  ind <- ind_names[[input$simple_indicator]]
+
+  d <- labour |> filter(indicator == ind)
+  simple_ylim <- y_limits |> filter(indicator == ind) |> pull(value)
+
+  # The month in the data that is closest to a chosen date
+  nearest <- function(day) {
+    d |> slice_min(abs(as.numeric(date - day)), n = 1, with_ties = FALSE)
+  }
+
+  first_vjust <- if (input$simple_indicator == "employment") -0.4 else 1.2
+
+  simple_points <- bind_rows(
+    nearest(input$simple_months[1]),
+    nearest(input$simple_months[2])
+  ) |>
+    mutate(
+      label = paste0(format(date, "%b %Y"), "\n", sprintf("%.1f%%", value)),
+      label_hjust = c(ifelse(date[1] < as.Date("2019-01-01"), -0.15, 1.1), -0.15),
+      label_vjust = c(first_vjust, 0.5)
+    )
+
+  simple_change <- diff(simple_points$value)
+
+  events <- event_rows(d$date, input$simple_meloni)
+  event_labels <- events |>
+    mutate(
+      value = simple_ylim[1],
+      label = "Meloni government\ntakes office (22 Oct 2022)"
+    )
+
+  ggplot(d, aes(x = date, y = value)) +
+
+    geom_vline(
+      data = events,
+      aes(xintercept = date),
+      linetype = "dashed",
+      colour = "grey45",
+      inherit.aes = FALSE
+    ) +
+    geom_text(
+      data = event_labels,
+      aes(x = date, y = value, label = label),
+      hjust = 1.05,
+      vjust = -0.5,
+      size = 3.8,
+      lineheight = 0.9,
+      colour = "grey30",
+      inherit.aes = FALSE
+    ) +
+
+    geom_line(colour = pal[[ind]], linewidth = 1) +
+    geom_point(data = simple_points, colour = pal[[ind]], size = 3) +
+    geom_text(
+      data = simple_points,
+      aes(label = label, hjust = label_hjust, vjust = label_vjust),
+      colour = pal[[ind]],
+      fontface = "bold",
+      size = 4,
+      lineheight = 0.9
+    ) +
+
+    scale_x_date(
+      date_breaks = "1 year",
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.01, 0.12))
+    ) +
+    scale_y_continuous(
+      labels = function(x) paste0(x, "%"),
+      breaks = scales::breaks_width(2)
+    ) +
+    coord_cartesian(ylim = simple_ylim) +
+
+    labs(
+      title = wrap_text(
+        sprintf(
+          "%s in Italy: %+.1f pp between %s and %s",
+          ind,
+          simple_change,
+          format(simple_points$date[1], "%b %Y"),
+          format(simple_points$date[2], "%b %Y")
+        ),
+        80
+      ),
+      subtitle = "Monthly, seasonally adjusted. Dashed line: start of the Meloni government.",
+      caption = wrap_text(
+        "Source: ISTAT, Labour force survey, monthly data (IstatData, edition 29 Oct 2026). Seasonally adjusted. The y-axis does not start at zero. The chart shows a change over time, not its cause.",
+        110
+      ),
+      x = NULL,
+      y = NULL
+    ) +
+
+    theme_minimal(base_size = 13) +
+    theme(
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank(),
+      plot.title = element_text(face = "bold", size = 16),
+      plot.subtitle = element_text(size = 11, colour = "grey30"),
+      plot.caption = element_text(size = 10, colour = "grey30", hjust = 0),
+      plot.title.position = "plot",
+      plot.caption.position = "plot"
+    )
+
+}, alt = reactive({
+  paste0(
+    "Line chart of Italy's monthly, seasonally adjusted ", short_names[[input$simple_indicator]],
+    " from January 2018 to December 2025. Two labelled points mark the two months chosen in the filter. A dashed vertical line marks 22 October 2022, when the Meloni government took office."
+  )
+}))
+
+
+
+# Who benefits? (sex and youth)
+
+output$rich_plot <- renderPlot({
+
+  # Panels shown
+  panels <- levels(rich$panel)
+  shown <- switch(
+    input$rich_panel,
+    both = panels,
+    emp = panels[1],
+    unemp = panels[2]
+  )
+
+  d <- rich |>
+    filter(
+      year >= input$rich_period[1],
+      year <= input$rich_period[2],
+      panel %in% shown
+    )
+
+  d_last <- d |>
+    group_by(panel, group) |>
+    slice_max(date, n = 1) |>
+    ungroup()
+
+  # Same span in both panels, based on all years
+  limits <- panel_limits |>
+    filter(panel %in% shown) |>
+    mutate(date = min(d$date))
+
+  events <- event_rows(d$date, input$rich_meloni)
+
+  ggplot(d, aes(x = date, y = value, colour = group)) +
+
+    # Set the y-axis range of each panel
+    geom_blank(
+      data = limits,
+      aes(x = date, y = value),
+      inherit.aes = FALSE
+    ) +
+
+    geom_vline(
+      data = events,
+      aes(xintercept = date),
+      linetype = "dashed",
+      colour = "grey45",
+      inherit.aes = FALSE
+    ) +
+
+    geom_line(linewidth = 0.9) +
+    geom_point(data = d_last, size = 2) +
+
+    # Direct labels replace the legend
+    geom_text(
+      data = d_last,
+      aes(label = sprintf("%s  %.1f%%", group, value)),
+      hjust = -0.1,
+      size = 3.8,
+      fontface = "bold"
+    ) +
+
+    facet_wrap(~ panel, ncol = 1, scales = "free_y") +
+
+    scale_colour_manual(values = pal_rich, guide = "none") +
+    scale_x_date(
+      date_breaks = "1 year",
+      date_labels = "%Y",
+      expand = expansion(mult = c(0.01, 0.25))
+    ) +
+    scale_y_continuous(labels = function(x) paste0(x, "%")) +
+
+    labs(
+      title = "Behind the averages: a stable gender gap and high youth unemployment",
+      subtitle = paste0(
+        "Monthly, seasonally adjusted rates. Both panels span ", span,
+        " percentage points.\nDashed line: start of the Meloni government (22 October 2022)."
+      ),
+      caption = wrap_text(
+        "Note: both panels cover the same range in percentage points, so equal distances mean equal changes. The y-axes do not start at zero. Source: ISTAT.",
+        110
+      ),
+      x = NULL,
+      y = NULL
+    ) +
+
+    theme_minimal(base_size = 13) +
+    theme(
+      strip.text = element_text(face = "bold", hjust = 0, size = 13),
+      panel.grid.minor = element_blank(),
+      panel.grid.major.x = element_blank(),
+      plot.title = element_text(face = "bold", size = 16),
+      plot.subtitle = element_text(size = 11, colour = "grey30"),
+      plot.caption = element_text(size = 10, colour = "grey30", hjust = 0),
+      plot.title.position = "plot",
+      plot.caption.position = "plot"
+    )
+
+}, height = function() if (input$rich_panel == "both") 720 else 420,
+alt = "Line charts showing that aggregate rates hide large differences between groups. The employment rate of men (age 15-64) is about 17 percentage points higher than that of women, and the gap barely changes. Youth unemployment (age 15-24) fell but stays far above the overall unemployment rate. A dashed vertical line marks October 2022.")
+
+
+
+# Regional map and ranking
+
+
+# Buttons to select all regions or none
+observeEvent(input$map_all, {
+  updateSelectInput(session, "map_regions", selected = region_names)
+})
+
+observeEvent(input$map_none, {
+  updateSelectInput(session, "map_regions", selected = character(0))
+})
+
+# Regions joined to the selected indicator and year
+# Regions that are not selected get no value (grey on the map)
+map_data <- reactive({
+  italy_regions |>
+    left_join(
+      regional_data |>
+        filter(
+          indicator_id == input$map_indicator,
+          year == as.integer(input$map_year)
+        ),
+      by = c("NUTS_ID" = "geo")
+    ) |>
+    mutate(rate = ifelse(NAME_LATN %in% input$map_regions, rate, NA))
+})
+
+output$regional_map <- renderPlot({
+
+  k <- input$map_indicator
+  word <- if (k == "employment") "employment" else "unemployment"
+
+  ggplot(map_data()) +
+
+    geom_sf(aes(fill = rate), colour = "white", linewidth = 0.3) +
+
+    # Colour-blind-friendly gradient: darker = higher
+    scale_fill_viridis_c(
+      option = "D",
+      direction = -1,
+      na.value = "grey85",
+      labels = scales::label_number(accuracy = 0.1, suffix = "%"),
+      name = ind_names[[k]]
+    ) +
+
+    labs(
+      title = paste("Regional", word, "across Italy,", input$map_year),
+      subtitle = paste0(
+        "The ", short_names[[k]], " among people aged ", ages[[k]],
+        ", by NUTS 2 region. Darker colour = higher ", word, "."
+      ),
+      caption = "Source: Eurostat. Regional data and geographical boundaries from GISCO. Grey areas: not selected or no data."
+    ) +
+
+    theme_void(base_size = 12) +
+    theme(
+      plot.title = element_text(face = "bold", size = 16),
+      plot.subtitle = element_text(size = 10.5, colour = "grey30"),
+      legend.position = "bottom",
+      legend.key.width = unit(2.5, "cm"),
+      legend.key.height = unit(0.4, "cm"),
+      legend.title = element_text(face = "bold", size = 10),
+      legend.text = element_text(size = 9),
+      plot.caption = element_text(size = 8, colour = "grey40", hjust = 0),
+      plot.title.position = "plot"
+    )
+
+}, alt = reactive({
+  paste0(
+    "Choropleth map of Italy divided into NUTS 2 regions, coloured by the ",
+    short_names[[input$map_indicator]], " in ", input$map_year,
+    ". Darker colours mean higher values. The table below lists the exact value of every selected region."
+  )
+}))
+
+output$regional_table <- renderTable({
+
+  map_data() |>
+    st_drop_geometry() |>
+    filter(!is.na(rate)) |>
+    transmute(
+      Region = NAME_LATN,
+      `Rate (%)` = round(rate, 1)
+    ) |>
+    arrange(desc(`Rate (%)`))
+
+}, striped = TRUE, digits = 1)
+
+
+
+# Data table and download
+
+data_filtered <- reactive({
+  comparison |>
+    filter(
+      year >= input$data_period[1],
+      year <= input$data_period[2],
+      country %in% pick_areas(input$data_areas),
+      indicator %in% pick_inds(input$data_indicator)
+    ) |>
+    arrange(indicator, country, desc(date)) |>
+    transmute(
+      Indicator = indicator,
+      Quarter = quarter_name(date),
+      Area = country,
+      `Value (%)` = value
+    )
+})
+
+output$data_table <- renderTable({
+  data_filtered()
+}, striped = TRUE, digits = 1)
+
+output$download_data <- downloadHandler(
+  filename = function() "italy_eu27_labour_market_quarterly.csv",
+  content = function(file) {
+    write.csv(data_filtered(), file, row.names = FALSE)
+  }
+)
+```
