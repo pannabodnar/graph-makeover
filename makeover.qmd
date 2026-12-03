@@ -410,33 +410,17 @@ In ggplot2, a chart is built by adding layers. Each layer contributes a differen
 - In version 4c, we add separate group-level trends and labels to reveal differences hidden by aggregate figures.
 - In version 4d, `geom_sf()` draws the geographical regions and maps the unemployment rate to their fill colour.
 
-**Faceting**
+ **Faceting vs. concatenating**
 
-Faceting creates separate panels based on a categorical variable.
+Faceting divides one plot into smaller panels based on a variable, using `facet_wrap()`. We use this in the base version to separate employment and unemployment, and in version 4c to show different demographic groups.
 
-- The base version uses `facet_wrap(~ indicator)` to separate employment and unemployment.
-- Version 4c uses `facet_wrap(~ panel)` to distinguish employment by gender from unemployment by age group.
-- Version 4a uses separate plot objects for employment and unemployment, while the change plot uses facets to show both indicators.
+In contrast, concatenating combines separately created plots using the patchwork package, as in version 4a.
 
 **Scales and coordinates**
 
 Scales control how data values are translated into visual properties. For example, `scale_x_date()` formats the time axis, `scale_y_continuous()` formats percentages, and `scale_colour_manual()` assigns specific colours to groups.
 
 Coordinates control the visible plotting area. In the simplified version, `coord_cartesian(ylim = simple_ylim)` keeps the same vertical range as the base version, making the two versions easier to compare.
-
-**Concatenating plots**
-
-Version 4a introduces concatenating: combining several separate plots into one composition using the `patchwork` package.
-
-```r
-p_all <- p_emp / p_unemp / p_change +
-  plot_layout(heights = c(3, 3, 2.5)) +
-  plot_annotation(
-    title = "Italy and the EU-27: labour-market trends, 2018–2025"
-  )
-```
-
-The `/` operator stacks the three plots vertically. `plot_layout()` controls their relative heights, while `plot_annotation()` adds a common title and other annotations.
 
 **Interactivity**
 
