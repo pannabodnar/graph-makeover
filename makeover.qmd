@@ -1245,14 +1245,91 @@ However, some limitations should be considered:
 
 The map complements the national and European comparisons by showing how unemployment is distributed across Italian regions.
 
+
 ## 5. Grammar of Graphics
 
-| | Original | Our version |
-|---|---|---|
-| Data | Annual averages 2022–2025 | Monthly, seasonally adjusted, 2018–2025 |
-| Aesthetics | x = year, y = rate, colour = indicator | x = month, y = rate, colour = indicator, facet = indicator |
-| Geoms | line + point + text labels | line, point + label at last value, vline |
-| Scales | Two y-axes (59.5–63.5 % and 5.5–8.5 %) | Two panels, each spanning 10 pp; Okabe-Ito palette |
+The Grammar of Graphics provides a framework for understanding how a visualisation is constructed. It separates a chart into components such as data, aesthetics, geometries, scales, facets, coordinates and themes.
+
+Across our different versions, we used these components in different ways to improve the original visualisation and explore the Italian labour market from several perspectives.
+
+### 5.1. Core components across the chart versions
+
+<style>
+.grammar-table {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.grammar-table table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 11px;
+  border-collapse: collapse;
+}
+
+.grammar-table th,
+.grammar-table td {
+  padding: 5px;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+</style>
+
+<div class="grammar-table">
+
+| Component | Original chart | Improved base version | 4a. Italy vs. EU-27 | 4b. Simplified version | 4c. Adding complexity |
+|---|---|---|---|---|---|
+| **Data** | Annual averages, 2022–2025 | Monthly ISTAT data, 2018–2025 | Quarterly Eurostat data for Italy and EU-27, 2018–2025 | Monthly ISTAT data, 2018–2025 | Monthly ISTAT data, broken down by gender and age |
+| **Aesthetics** | x = year, y = rate, colour = indicator | x = date, y = rate, colour = indicator | x = date, y = rate, colour = country | x = date, y = rate | x = date, y = rate, colour = group |
+| **Geoms and layers** | Lines, points and text labels | Lines, annual points, value labels and a vertical reference line | Lines, interactive points, bars, labels and a reference line | One line, two highlighted points, labels and a reference line | Lines, latest-value points, direct labels and a reference line |
+| **Scales** | Two separate, narrow y-axis ranges | Date scale on x-axis, percentage scale on y-axis and manual colour scale | Date and percentage scales, manual country colours and line widths | Date and percentage scales, with the same 10-percentage-point range as the base version | Date and percentage scales, with a common range across the two panels |
+| **Facets** | No facets | Two vertically stacked panels using `facet_wrap()` | Separate employment and unemployment plots; the change plot uses `facet_wrap()` | No facets: one indicator in one panel | Two vertically stacked panels using `facet_wrap()` |
+| **Coordinates** | Separate, truncated y-axes | Separate y-axis ranges for the two panels | `coord_cartesian(clip = "off")` allows labels outside the plotting area | `coord_cartesian(ylim = simple_ylim)` keeps the same y-axis range as the base version | Separate y-axis ranges, adjusted to show the same numerical span |
+| **Theme** | Heavy design and limited source information | `theme_minimal()` with reduced gridlines and clear titles | A shared minimal theme with consistent titles, margins and captions | Minimal theme with fewer visual elements | Minimal theme with clear panel headings and limited gridlines |
+
+</div>
+
+### 5.2. Additional Grammar of Graphics concepts
+
+Beyond the basic components, versions 4a–4d introduce additional techniques.
+
+**Layering**
+
+In ggplot2, a chart is built by adding layers. Each layer contributes a different visual element.
+
+- In the base version, we layer the monthly trend (`geom_line()`), annual markers (`geom_point()`), value labels (`geom_text()`) and the government reference line (`geom_vline()`).
+- In version 4a, we add interactive points and bars using `geom_point_interactive()` and `geom_col_interactive()`. We also use `geom_text_repel()` to prevent direct labels from overlapping.
+- In version 4c, we add separate group-level trends and labels to reveal differences hidden by aggregate figures.
+- In version 4d, `geom_sf()` draws the geographical regions and maps the unemployment rate to their fill colour.
+
+ **Faceting vs. concatenating**
+
+Faceting divides one plot into smaller panels based on a variable, using `facet_wrap()`. We use this in the base version to separate employment and unemployment, and in version 4c to show different demographic groups.
+
+In contrast, concatenating combines separately created plots using the patchwork package, as in version 4a.
+
+**Scales and coordinates**
+
+Scales control how data values are translated into visual properties. For example, `scale_x_date()` formats the time axis, `scale_y_continuous()` formats percentages, and `scale_colour_manual()` assigns specific colours to groups.
+
+Coordinates control the visible plotting area. In the simplified version, `coord_cartesian(ylim = simple_ylim)` keeps the same vertical range as the base version, making the two versions easier to compare.
+
+**Interactivity**
+
+In version 4a, we use `ggiraph` to make the chart interactive. The `geom_point_interactive()` and `geom_col_interactive()` layers display additional information when the reader hovers over a point or bar. This adds information without overcrowding the visualisation.
+
+**A different geometry: the regional map**
+
+Version 4d moves beyond time-series charts and uses a geographical representation. The `geom_sf()` layer draws Italian NUTS 2 regions, while `scale_fill_viridis_c()` maps unemployment rates to a continuous colour gradient. We use `theme_void()` to remove unnecessary chart elements and keep the focus on the map.
+
+### 5.3. Overall comparison
+
+Our visualisation developed from a simple comparison of two indicators into several complementary views of the Italian labour market.
+
+The base version improves the original chart through longer time coverage, separate panels and clearer visual scales. Version 4a adds an international benchmark, a third panel and interactivity. Version 4b simplifies the message, while version 4c reveals differences between demographic groups. Finally, version 4d introduces geographical analysis.
+
+These versions demonstrate how the Grammar of Graphics allows us to build, layer, separate and combine visual elements depending on the message we want to communicate.
 
 ## 6. Link to Tufte
 
