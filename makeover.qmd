@@ -53,8 +53,6 @@ We have two CSV files:
 ```{r}
 #| label: find-files
 
-#| label: find-files
-
 # Specify the full names of the two CSV files
 file_emp <- "Employment rate - monthly data (IT1,150_872_DF_DCCV_TAXOCCUMENS1_1,1.0).csv"
 
@@ -84,7 +82,7 @@ The original ISTAT files contain observations for different genders and age grou
 We only want:
 
 - Total population
-- The relevant age group for each indicator, using ISTAT defitions for employment and unemployment rates.
+- The relevant age group for each indicator, using ISTAT definitions for employment and unemployment rates.
 
 We create a function to avoid repeating the same cleaning steps twice.
 
@@ -232,10 +230,41 @@ pal <- c(
   "Unemployment rate (15–74)" = "#D55E00"
 )
 
-# Find the last observation for each indicator
+# Key points only: first value, pandemic low of employment, latest value
+first_points <- labour |>
+  group_by(indicator) |>
+  slice_min(date, n = 1) |>
+  ungroup() |>
+  mutate(type = "first")
+
+low_point <- labour |>
+  filter(
+    indicator == "Employment rate (15–64)",
+    format(date, "%Y") == "2020"
+  ) |>
+  slice_min(value, n = 1) |>
+  mutate(type = "low")
+
 last_points <- labour |>
   group_by(indicator) |>
-  slice_max(date, n = 1)
+  slice_max(date, n = 1) |>
+  ungroup() |>
+  mutate(type = "last")
+
+key_points <- bind_rows(first_points, low_point, last_points) |>
+  mutate(
+    label_hjust = case_when(
+      type == "first" ~ 0,
+      type == "low" ~ 0.5,
+      TRUE ~ -0.2
+    ),
+    label_vjust = case_when(
+      type == "first" & indicator == "Employment rate (15–64)" ~ 1.8,
+      type == "low" ~ 1.8,
+      type == "first" ~ -0.8,
+      TRUE ~ 0.5
+    )
+  )
 
 # Prepare the label for the Meloni government
 gov_label <- tibble(
@@ -248,18 +277,21 @@ gov_label <- tibble(
   label = "Meloni government\n(Oct 2022)"
 )
 
-# Select the December observation for each year
-# The label sits where the line is not:
-# above-left for the rising employment line, above-right for the falling unemployment line
-annual_points <- labour |>
-  filter(format(date, "%m") == "12") |>
-  mutate(
-    year = format(date, "%Y"),
-    label_hjust = if_else(indicator == "Employment rate (15–64)", 1.1, -0.1)
-  )
+# Small break symbol on the y-axis of each panel (axes do not start at zero)
+axis_break <- tibble(
+  indicator = factor(
+    rep(c("Employment rate (15–64)", "Unemployment rate (15–74)"), each = 2),
+    levels = levels(labour$indicator)
+  ),
+  x = start_date - 50,
+  xend = start_date - 10,
+  y = c(54.3, 54.8, 4.3, 4.8),
+  yend = c(54.8, 55.3, 4.8, 5.3)
+)
 
-# Yearly ticks only up to the last year with data (no empty year on the right)
-year_breaks <- seq(as.Date("2018-01-01"), as.Date("2025-01-01"), by = "year")
+# Year labels in the middle of each year, light ticks at the start of each year
+year_mid <- as.Date(paste0(2018:2025, "-07-01"))
+year_starts <- as.Date(paste0(2018:2026, "-01-01"))
 ```
 
 ### Creating the graph
@@ -269,7 +301,7 @@ Now we combine all the elements using ggplot2.
 ```{r}
 #| label: fig-base
 #| fig-cap: "Source: ISTAT, Labour force survey – monthly data (IstatData, edition 29 Oct 2026). Note: employment rate refers to ages 15–64; unemployment rate refers to ages 15–74. Annual markers show the latest available monthly observation in each year. The y-axes do not start at zero."
-#| fig-alt: "Two vertically stacked line charts showing Italy's monthly, seasonally adjusted employment and unemployment rates from January 2018 to December 2025. The employment rate, for ages 15–64, fell during 2020 and increased thereafter, reaching 62.6% in December 2025. The unemployment rate, for ages 15–74, generally declined, reaching 5.7% in December 2025. Each year has a labelled point showing its latest available monthly value. A dashed vertical line marks 22 October 2022, when the Meloni government took office."
+#| fig-alt: "Two vertically stacked line charts showing Italy's monthly, seasonally adjusted employment and unemployment rates from January 2018 to December 2025. The employment rate, for ages 15–64, fell during 2020 and increased thereafter, reaching 62.6% in December 2025. The unemployment rate, for ages 15–74, generally declined, reaching 5.7% in December 2025. Labelled points show the first value, the 2020 low of the employment rate and the latest value. A dashed vertical line marks 22 October 2022, when the Meloni government took office."
 #| fig-width: 9
 #| fig-height: 7
 
@@ -299,19 +331,31 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
   # Draw the monthly trends
   geom_line(linewidth = 0.9) +
 
-  # Highlight the latest observation of each year
+  # Highlight only the key points
   geom_point(
-    data = annual_points,
+    data = key_points,
     size = 2
   ) +
 
-  # Display the value next to each annual point
+  # Display the value next to each key point
   geom_text(
-    data = annual_points,
-    aes(label = sprintf("%.1f%%", value), hjust = label_hjust),
-    vjust = -0.7,
+    data = key_points,
+    aes(
+      label = sprintf("%.1f%%", value),
+      hjust = label_hjust,
+      vjust = label_vjust
+    ),
     size = 3.5,
     show.legend = FALSE
+  ) +
+
+  # Break symbol on the y-axis
+  geom_segment(
+    data = axis_break,
+    aes(x = x, xend = xend, y = y, yend = yend),
+    colour = "grey40",
+    linewidth = 0.5,
+    inherit.aes = FALSE
   ) +
 
   # Separate the two indicators into panels
@@ -327,23 +371,28 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
     guide = "none"
   ) +
 
-  # Format the x-axis
+  # Format the x-axis: year labels in the middle of the year
   scale_x_date(
-    breaks = year_breaks,
+    breaks = year_mid,
+    minor_breaks = year_starts,
     date_labels = "%Y",
     expand = expansion(mult = c(0.01, 0.08))
   ) +
 
-  # Format the y-axis as percentages
+  # Format the y-axis as percentages, one line every 4 points
   scale_y_continuous(
     labels = function(x) paste0(x, "%"),
-    breaks = scales::breaks_width(2)
+    breaks = scales::breaks_width(4)
   ) +
 
-  # Add title and subtitle
+  # Let the break symbol be drawn on the axis
+  coord_cartesian(clip = "off") +
+
+  # Add takeaway title, subtitle and visible note
   labs(
-    title = "Italy's labour market, 2018–2025",
-    subtitle = "Monthly, seasonally adjusted rates. Markers show the latest observation in each calendar year.\nDashed line: start of the Meloni government (22 October 2022).",
+    title = "Employment is rising and unemployment is falling in Italy since 2021",
+    subtitle = "Monthly, seasonally adjusted rates. Dots show the first value, the 2020 low of employment and the latest value.\nDashed line: start of the Meloni government (22 October 2022).",
+    caption = "Note: the y-axes do not start at zero (see the breaks on the axes).",
     x = NULL,
     y = NULL
   ) +
@@ -357,8 +406,13 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
       hjust = 0,
       size = 13
     ),
-    panel.grid.minor = element_blank(),
+    # Very light horizontal grid, light ticks at the start of each year
+    panel.grid.major.y = element_line(colour = "grey93", linewidth = 0.3),
+    panel.grid.minor.y = element_blank(),
     panel.grid.major.x = element_blank(),
+    panel.grid.minor.x = element_line(colour = "grey90", linewidth = 0.3),
+    # More white space between the panels, so the dashed line stops
+    panel.spacing.y = unit(2, "lines"),
     plot.title = element_text(
       face = "bold",
       size = 16
@@ -367,10 +421,15 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
       size = 11,
       colour = "grey30"
     ),
-    plot.title.position = "plot"
+    plot.caption = element_text(
+      size = 10,
+      colour = "grey30",
+      hjust = 0
+    ),
+    plot.title.position = "plot",
+    plot.caption.position = "plot"
   )
 ```
-
 
 ## 4a. Comparing Italy with the European Union
 
@@ -405,163 +464,46 @@ The employment rate refers to the population aged 15–64, while the unemploymen
 
 ```{r}
 #| label: eu-download
-#| message: false
 
-# Download quarterly employment data from Eurostat
-employment_eu <- get_eurostat(
+# Employment rate (15-64), quarterly, seasonally adjusted
+emp_eu <- get_eurostat(
   "lfsi_emp_q",
   filters = list(
-    geo = c("IT", "EU27_2020"),
-    age = "Y15-64",
+    indic_em = "EMP_LFS",
     sex = "T",
-    s_adj = "SA",
+    age = "Y15-64",
     unit = "PC_POP",
-    indic_em = "EMP_LFS"
+    s_adj = "SA",
+    geo = c("IT", "EU27_2020")
   ),
   time_format = "date"
-)
+) |>
+  mutate(indicator = "Employment rate (15–64)")
 
-# Download quarterly unemployment data from Eurostat
-unemployment_eu <- get_eurostat(
+# Unemployment rate (15-74), quarterly, seasonally adjusted
+unemp_eu <- get_eurostat(
   "une_rt_q",
   filters = list(
-    geo = c("IT", "EU27_2020"),
-    age = "Y15-74",
     sex = "T",
+    age = "Y15-74",
+    unit = "PC_ACT",
     s_adj = "SA",
-    unit = "PC_ACT"
+    geo = c("IT", "EU27_2020")
   ),
   time_format = "date"
-)
-```
-
-#### Combining and cleaning the datasets
-
-```{r}
-#| label: eu-data-preparation
-
-# Prepare employment data
-employment_eu <- employment_eu |>
-  filter(
-    time >= as.Date("2018-01-01"),
-    time <= as.Date("2025-12-31")
-  ) |>
-  transmute(
-    date = time,
-    value = values,
-    indicator = "Employment rate (15–64)",
-    geo = geo
-  )
-
-# Prepare unemployment data
-unemployment_eu <- unemployment_eu |>
-  filter(
-    time >= as.Date("2018-01-01"),
-    time <= as.Date("2025-12-31")
-  ) |>
-  transmute(
-    date = time,
-    value = values,
-    indicator = "Unemployment rate (15–74)",
-    geo = geo
-  )
-
-# Combine the two indicators
-comparison <- bind_rows(
-  employment_eu,
-  unemployment_eu
 ) |>
-  filter(!is.na(value)) |>
-  mutate(
-    country = case_when(
-      geo == "IT" ~ "Italy",
-      geo == "EU27_2020" ~ "EU-27"
-    ),
-    indicator = factor(
-      indicator,
-      levels = c(
-        "Employment rate (15–64)",
-        "Unemployment rate (15–74)"
-      )
-    )
-  ) |>
-  arrange(indicator, country, date)
+  mutate(indicator = "Unemployment rate (15–74)")
 
-# Check the number of observations for each series
-comparison |>
-  count(indicator, country)
+# Combine the two indicators and keep 2018-2025
+comparison <- bind_rows(emp_eu, unemp_eu) |>
+  transmute(
+    date = as.Date(time),
+    country = ifelse(geo == "IT", "Italy", "EU-27"),
+    indicator = indicator,
+    value = values
+  ) |>
+  filter(date >= as.Date("2018-01-01"), date <= as.Date("2025-12-31"))
 ```
-
-#### Calculating annual averages
-
-In addition to the quarterly trends, we calculate annual averages. This provides a clearer summary of the differences between Italy and the EU over time.
-
-We calculate each average using the four quarterly observations available for that year.
-
-```{r}
-#| label: eu-annual-averages
-
-# Calculate annual averages for each country and indicator
-annual_means <- comparison |>
-  mutate(
-    year = format(date, "%Y")
-  ) |>
-  group_by(indicator, country, year) |>
-  summarise(
-    quarters_available = sum(!is.na(value)),
-    annual_average = if (
-      quarters_available == 4
-    ) {
-      mean(value, na.rm = TRUE)
-    } else {
-      NA_real_
-    },
-    .groups = "drop"
-  ) |>
-  mutate(
-    annual_average = round(annual_average, 1)
-  )
-
-# Prepare the table for presentation
-annual_table <- annual_means |>
-  mutate(
-    annual_average = if_else(
-      is.na(annual_average),
-      "n.a.",
-      paste0(sprintf("%.1f", annual_average), "%")
-    )
-  ) |>
-  select(year, indicator, country, annual_average) |>
-  unite(
-    series,
-    indicator,
-    country,
-    sep = " - "
-  ) |>
-  pivot_wider(
-    names_from = series,
-    values_from = annual_average
-  ) |>
-  arrange(year)
-
-# Display the annual averages
-knitr::kable(
-  annual_table,
-  caption = "Annual average employment and unemployment rates, Italy and EU-27 (%)"
-)
-```
-
-### Creating the interactive graph
-
-The figure has three panels stacked vertically, so each one is wide enough to read, and each one has a clear job:
-
-1. **Employment rate:** how the level changed over time, Italy against the EU-27.
-2. **Unemployment rate:** the same comparison for unemployment.
-3. **Change since 2018 Q1:** one simple number per country, so the reader does not have to guess it from the lines.
-
-Colour, line width and direct labels all identify the two areas, so the chart also works in black and white and for readers with colour vision deficiencies. Hovering over a point (or a bar) shows the exact value.
-
-#### Preparing the graph
 
 ```{r}
 #| label: eu-graph-preparation
@@ -685,6 +627,18 @@ make_line_panel <- function(ind, title, subtitle, show_event_label = FALSE) {
       expand = expansion(mult = c(0.15, 0.08))
     ) +
     coord_cartesian(clip = "off") +
+    # Axis break symbol: shows that the y-axis does not start at zero
+    annotate(
+      "text",
+      x = -Inf,
+      y = -Inf,
+      label = "//",
+      hjust = 0.5,
+      vjust = -0.3,
+      fontface = "bold",
+      size = 5,
+      colour = "grey30"
+    ) +
     labs(title = title, subtitle = subtitle) +
     chart_theme
 
@@ -763,15 +717,17 @@ p_change <- ggplot(
 p_all <- p_emp / p_unemp / p_change +
   plot_layout(heights = c(3, 3, 2.5)) +
   plot_annotation(
-    title = "Italy and the EU-27: labour-market trends, 2018–2025",
-    subtitle = paste(strwrap(sprintf(
+    # Title: the key result, in bold
+    title = paste(strwrap(sprintf(
       "Since %s, the employment rate changed by %+.1f pp in Italy and %+.1f pp in the EU-27. The unemployment rate changed by %+.1f pp and %+.1f pp.",
       quarter_name(baseline_date),
       get_change("Employment rate (15–64)", "Italy"),
       get_change("Employment rate (15–64)", "EU-27"),
       get_change("Unemployment rate (15–74)", "Italy"),
       get_change("Unemployment rate (15–74)", "EU-27")
-    ), width = 95), collapse = "\n"),
+    ), width = 65), collapse = "\n"),
+    # Subtitle: the technical description of the chart
+    subtitle = "Italy and the EU-27: labour-market trends, 2018–2025",
     caption = paste0(
       "Source: Eurostat (lfsi_emp_q, une_rt_q), quarterly, seasonally adjusted. ",
       "Dotted line: 22 October 2022.\n",
@@ -827,10 +783,9 @@ The extended version adds a European benchmark and interactive exploration, thou
 - **The EU-27 aggregate** is not a fully independent benchmark, because it includes Italy.
 - **The October 2022 reference line** gives time context for the change of government. It does not show a causal effect.
 - **The change panel** compares two quarters only, so it does not show what happened in between.
-- **The y-axes of the line panels** do not start at zero, to make changes visible. The bars in the third panel do start at zero.
+- **Different y-axis scales:** the line panels use different percentage ranges (55–72% vs. 5–11%) and do not start at zero, which visually magnifies slopes in the unemployment panel; the third panel addresses this by comparing net changes on a shared zero-based scale.
 - **Interactive tooltips** work only in the HTML output and are lost in static image exports.
 
-Overall, this version adds international comparison and context while keeping each panel simple.
 
 ## 4b. Simplified version
 
@@ -841,7 +796,6 @@ The simplified version keeps one message and removes everything else.
 - The title states the change between these two points, so the reader does not have to read it from the axis.
 - The same dashed line, the same colour and the same 10-point y-axis range as in the base version.
 
-To show the unemployment rate instead, change the first line of the next chunk.
 
 ### Preparing the graph
 
@@ -1146,9 +1100,6 @@ regional_unemployment <- regional_unemployment_raw |>
     unemployment_rate = values
   )
 
-# Check the downloaded observations
-regional_unemployment |>
-  arrange(desc(unemployment_rate))
 ```
 
 ### Downloading the geographical boundaries
@@ -1176,27 +1127,13 @@ italy_unemployment_map <- italy_regions |>
     by = c("NUTS_ID" = "geo")
   )
 
-# Check regional data coverage
-map_check <- italy_unemployment_map |>
-  st_drop_geometry() |>
-  summarise(
-    total_regions = n(),
-    regions_with_data = sum(!is.na(unemployment_rate)),
-    regions_without_data = sum(is.na(unemployment_rate))
-  )
-
-knitr::kable(
-  map_check,
-  caption = "Availability of regional unemployment data"
-)
 ```
 
 ### Creating the regional map
 
-We now create a choropleth map in which each region is coloured according to its unemployment rate.
+We now create a map in which each region is coloured according to its unemployment rate.
 
-Darker colours indicate higher unemployment rates, while lighter colours indicate lower rates. Regions with unavailable data are displayed in grey. The same colour logic is used in the interactive dashboard.
-
+Darker colours indicate higher unemployment rates, while lighter colours indicate lower rates. Regions with unavailable data are displayed in grey. 
 ```{r}
 #| label: fig-italy-regional-map
 #| fig-cap: "Source: Eurostat, regional unemployment statistics (lfst_r_lfu3rt). Geographical boundaries: Eurostat GISCO, NUTS 2024. Grey areas indicate unavailable data."
@@ -1305,7 +1242,6 @@ However, some limitations should be considered:
 - **Regional classification:** the map uses NUTS 2 statistical regions, which do not always correspond exactly to administrative regions. In particular, Trentino-Alto Adige is divided into the Autonomous Provinces of Bolzano and Trento.
 - **Annual frequency:** the map displays annual observations and therefore does not capture short-term fluctuations.
 - **Colour interpretation:** the gradient helps identify regional differences, but the ranking table should also be consulted for exact values.
-- **Data availability:** regions without available observations are displayed in grey and should not be interpreted as having a zero unemployment rate.
 
 The map complements the national and European comparisons by showing how unemployment is distributed across Italian regions.
 
