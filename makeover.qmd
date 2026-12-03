@@ -352,8 +352,6 @@ ggplot(labour, aes(x = date, y = value, colour = indicator)) +
 
 *To do: simpler version (one line / two big numbers), richer version (inactivity rate, EU comparison, tooltips).*
 
-## 5. Grammar of Graphics
-
 
 ## 5. Grammar of Graphics
 
@@ -362,6 +360,30 @@ The Grammar of Graphics provides a framework for understanding how a visualisati
 Across our different versions, we used these components in different ways to improve the original visualisation and explore the Italian labour market from several perspectives.
 
 ### 5.1. Core components across the chart versions
+
+<style>
+.grammar-table {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.grammar-table table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 11px;
+  border-collapse: collapse;
+}
+
+.grammar-table th,
+.grammar-table td {
+  padding: 5px;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+</style>
+
+<div class="grammar-table">
 
 | Component | Original chart | Improved base version | 4a. Italy vs. EU-27 | 4b. Simplified version | 4c. Adding complexity |
 |---|---|---|---|---|---|
@@ -372,6 +394,8 @@ Across our different versions, we used these components in different ways to imp
 | **Facets** | No facets | Two vertically stacked panels using `facet_wrap()` | Separate employment and unemployment plots; the change plot uses `facet_wrap()` | No facets: one indicator in one panel | Two vertically stacked panels using `facet_wrap()` |
 | **Coordinates** | Separate, truncated y-axes | Separate y-axis ranges for the two panels | `coord_cartesian(clip = "off")` allows labels outside the plotting area | `coord_cartesian(ylim = simple_ylim)` keeps the same y-axis range as the base version | Separate y-axis ranges, adjusted to show the same numerical span |
 | **Theme** | Heavy design and limited source information | `theme_minimal()` with reduced gridlines and clear titles | A shared minimal theme with consistent titles, margins and captions | Minimal theme with fewer visual elements | Minimal theme with clear panel headings and limited gridlines |
+
+</div>
 
 ### 5.2. Additional Grammar of Graphics concepts
 
