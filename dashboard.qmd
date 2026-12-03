@@ -6,14 +6,14 @@ format:
   dashboard:
     theme: flatly
     orientation: rows
-    scrolling: true
+    scrolling: true #allows to scroll
     include-in-header:
       text: |
         <style>
           body { font-size: 16px; color: #1a1a1a; }
 
           /* Navigation bar in the course blue (white text) */
-          .navbar { background-color: #336699 !important; }
+          .navbar { background-color: #114b23 !important; }
           .navbar .navbar-brand, .navbar .nav-link { color: #ffffff !important; }
 
           /* Cards */
@@ -49,21 +49,20 @@ library(patchwork) # combine several plots into one figure
 library(ggrepel)   # labels that do not overlap
 
 
-# --------------------------------------------------
-# 1. Settings (same as in the report)
-# --------------------------------------------------
 
-# The two ISTAT files must be in the same folder as this dashboard
+# settings
+
+#upload files
 file_emp <- "Employment rate - monthly data (IT1,150_872_DF_DCCV_TAXOCCUMENS1_1,1.0).csv"
 file_unemp <- "Unemployment rate - monthly data (IT1,151_874_DF_DCCV_TAXDISOCCUMENS1_1,1.0).csv"
 
 start_date <- as.Date("2018-01-01")
 end_date <- as.Date("2025-12-01")
 
-# Date when the Meloni government took office
+#date when the Meloni government took office
 gov_start <- as.Date("2022-10-22")
 
-# Names of the two indicators
+#names of the two indicators
 ind_names <- c(
   employment = "Employment rate (15–64)",
   unemployment = "Unemployment rate (15–74)"
@@ -92,7 +91,7 @@ area_choices <- c(
 pick_areas <- function(x) if (x == "both") c("Italy", "EU-27") else x
 pick_inds <- function(x) if (x == "both") unname(ind_names) else ind_names[[x]]
 
-# Colours (colour-blind friendly)
+# colours
 pal <- c(
   "Employment rate (15–64)" = "#0072B2",
   "Unemployment rate (15–74)" = "#D55E00"
@@ -106,7 +105,6 @@ pal_rich <- c(
   "Youth 15–24" = "#D55E00"
 )
 
-# Helper to wrap long text
 wrap_text <- function(x, width = 90) paste(strwrap(x, width), collapse = "\n")
 
 # The Meloni date as a one-row table, empty if it is hidden or outside the dates
@@ -115,15 +113,11 @@ event_rows <- function(dates, show) {
     filter(show, date >= min(dates), date <= max(dates))
 }
 
-# Helper to write a quarter as "2022 Q3"
 quarter_name <- function(d) paste(format(d, "%Y"), quarters(d))
 
 
-# --------------------------------------------------
-# 2. ISTAT monthly data
-# --------------------------------------------------
+# ISTAT monthly data
 
-# Read a whole ISTAT file, keeping sex and age
 read_all <- function(file) {
   read_csv(file, show_col_types = FALSE) |>
     transmute(
@@ -137,7 +131,6 @@ read_all <- function(file) {
 istat_emp <- read_all(file_emp)
 istat_unemp <- read_all(file_unemp)
 
-# Total population, one age group for each indicator
 labour <- bind_rows(
   istat_emp |>
     filter(sex == 9, age == "Y15-64") |>
@@ -169,9 +162,8 @@ axis_break <- tibble(
 )
 
 
-# --------------------------------------------------
-# 3. ISTAT data for "who benefits" (sex and youth)
-# --------------------------------------------------
+
+# ISTAT data for "who benefits" 
 
 rich <- bind_rows(
   # Employment rate 15-64 by sex
@@ -195,7 +187,7 @@ rich <- bind_rows(
     year = as.integer(format(date, "%Y"))
   )
 
-# Same span (in percentage points) in both panels, always based on all years
+# Same span (in percentage points) in both panels
 panel_limits <- rich |>
   group_by(panel) |>
   summarise(
@@ -210,9 +202,7 @@ panel_limits <- panel_limits |>
   pivot_longer(c(low, high), values_to = "value")
 
 
-# --------------------------------------------------
-# 4. Eurostat quarterly data: Italy vs EU-27
-# --------------------------------------------------
+#Eurostat quarterly data: Italy vs EU-27
 
 emp_eu <- get_eurostat(
   "lfsi_emp_q",
@@ -299,7 +289,7 @@ make_line_panel <- function(d, key, first_panel, show_event) {
     filter(date == max(date)) |>
     mutate(label = paste0(country, " ", sprintf("%.1f%%", value)))
 
-  # Meloni line (and its name, in the first panel only)
+  # Meloni line
   events <- event_rows(d$date, show_event)
   event_labels <- events |>
     filter(first_panel) |>
@@ -386,9 +376,7 @@ make_change_panel <- function(changes, start) {
 }
 
 
-# --------------------------------------------------
-# 5. Regional data (NUTS 2)
-# --------------------------------------------------
+#Regional data 
 
 italy_regions <- get_eurostat_geospatial(
   output_class = "sf",
@@ -421,6 +409,8 @@ regional_emp <- get_eurostat(
   filters = list(
     geo = italian_nuts_codes,
     unit = "PC",
+    isced11 = "TOTAL",   # all education levels together
+    citizen = "TOTAL",   # all citizenships together
     sex = "T",
     age = "Y15-64"
   ),
@@ -718,11 +708,6 @@ tableOutput("data_table")
 #| context: server
 #| include: false
 
-
-# --------------------------------------------------
-# Monthly trends
-# --------------------------------------------------
-
 base_data <- reactive({
   d <- labour |>
     filter(year >= input$base_period[1], year <= input$base_period[2])
@@ -912,9 +897,8 @@ output$base_plot <- renderPlot({
 alt = "Line charts of Italy's monthly, seasonally adjusted employment and unemployment rates from ISTAT. Labelled points show the first value, the 2020 low of the employment rate and the latest value. A dashed vertical line marks 22 October 2022, when the Meloni government took office.")
 
 
-# --------------------------------------------------
+
 # Italy vs EU-27 (interactive)
-# --------------------------------------------------
 
 eu_plot_obj <- reactive({
 
@@ -930,7 +914,6 @@ eu_plot_obj <- reactive({
   start <- min(d$date)
   changes <- get_changes(d)
 
-  # Title: the change since the first quarter shown
   sentences <- changes |>
     group_by(name) |>
     summarise(
@@ -991,9 +974,8 @@ output$eu_plot <- renderGirafe({
 })
 
 
-# --------------------------------------------------
+
 # Simplified chart (one indicator, two months)
-# --------------------------------------------------
 
 output$simple_plot <- renderPlot({
 
@@ -1007,7 +989,6 @@ output$simple_plot <- renderPlot({
     d |> slice_min(abs(as.numeric(date - day)), n = 1, with_ties = FALSE)
   }
 
-  # The first label is above the line for employment and below it for unemployment
   first_vjust <- if (input$simple_indicator == "employment") -0.4 else 1.2
 
   simple_points <- bind_rows(
@@ -1020,10 +1001,8 @@ output$simple_plot <- renderPlot({
       label_vjust = c(first_vjust, 0.5)
     )
 
-  # Change between the two points, in percentage points
   simple_change <- diff(simple_points$value)
 
-  # Meloni line and its name
   events <- event_rows(d$date, input$simple_meloni)
   event_labels <- events |>
     mutate(
@@ -1112,9 +1091,8 @@ output$simple_plot <- renderPlot({
 }))
 
 
-# --------------------------------------------------
+
 # Who benefits? (sex and youth)
-# --------------------------------------------------
 
 output$rich_plot <- renderPlot({
 
@@ -1215,9 +1193,9 @@ output$rich_plot <- renderPlot({
 alt = "Line charts showing that aggregate rates hide large differences between groups. The employment rate of men (age 15-64) is about 17 percentage points higher than that of women, and the gap barely changes. Youth unemployment (age 15-24) fell but stays far above the overall unemployment rate. A dashed vertical line marks October 2022.")
 
 
-# --------------------------------------------------
+
 # Regional map and ranking
-# --------------------------------------------------
+
 
 # Buttons to select all regions or none
 observeEvent(input$map_all, {
@@ -1305,9 +1283,8 @@ output$regional_table <- renderTable({
 }, striped = TRUE, digits = 1)
 
 
-# --------------------------------------------------
+
 # Data table and download
-# --------------------------------------------------
 
 data_filtered <- reactive({
   comparison |>
